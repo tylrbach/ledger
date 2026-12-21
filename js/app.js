@@ -86,7 +86,11 @@ function welcome(err = '') {
       st = (await store.readBackup()) || C.defaultState();
       await store.save(st); await store.backup(st);
       start();
-    } catch (e) { if (e.name !== 'AbortError') welcome('Could not open that folder: ' + e.message); }
+    } catch (e) {
+      welcome(e.name === 'AbortError'
+        ? 'The folder window closed without a folder being picked. If no window appeared, look behind this Chrome window or on another desktop, then try again.'
+        : 'Could not open that folder: ' + e.message);
+    }
   };
 }
 function start() {
