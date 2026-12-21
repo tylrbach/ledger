@@ -1,5 +1,6 @@
 import * as C from './core.js';
 import { store } from './store.js';
+import * as M from './motion.js';
 
 const app = document.getElementById('app');
 let st = null;
@@ -124,6 +125,7 @@ function start() {
   app.addEventListener('focusin', (e) => { const el = e.target.closest('[data-bub]'); if (el) { const r = el.getBoundingClientRect(); moveBubble({ target: el, clientX: r.left + r.width / 2, clientY: r.top }); } });
   app.addEventListener('focusout', () => { const b = $('#bubble'); if (b) b.hidden = true; });
   document.addEventListener('keydown', onKey);
+  M.pointerEffects(app); M.dragRows(app, dropSpec);
   app.addEventListener('dragover', (e) => { const d = e.target.closest('.drop'); if (d) { e.preventDefault(); d.classList.add('over'); } });
   app.addEventListener('dragleave', (e) => e.target.closest('.drop')?.classList.remove('over'));
   app.addEventListener('drop', (e) => { if (e.target.closest('.drop')) { e.preventDefault(); readFiles(e.dataTransfer.files); } });
@@ -144,8 +146,8 @@ const PERIOD_PAGES = new Set(['overview', 'breakdown']);
 const box = (name, ch, on) => `<label class="cmpbox"><input type="checkbox" data-ch="${ch}" ${on ? 'checked' : ''}> ${name}</label>`;
 // Controls each page puts either side of the centered title: [left, right].
 const BAR = {
-  overview: () => [periodControls(), box('Compare', 'compare', ui.compare)],
-  breakdown: () => [periodControls(), box('Compare', 'compare', ui.compare) + box('Display details', 'details', ui.details)],
+  overview: () => [periodStepper(), periodSeg() + box('Compare', 'compare', ui.compare)],
+  breakdown: () => [periodStepper(), periodSeg() + box('Compare', 'compare', ui.compare) + box('Display details', 'details', ui.details)],
   trends: () => { const years = [...new Set(C.months(st).map((m) => m.slice(0, 4)))]; return [`<div class="seg">${['all', ...years].map((k) => `<button data-act="trend" data-k="${k}" class="${String(ui.trend) === k ? 'on' : ''}">${k === 'all' ? 'All time' : k}</button>`).join('')}</div>`, '']; },
   transactions: () => ['', '<button class="primary" data-act="add">+ Add transaction</button>'],
 };
@@ -157,37 +159,29 @@ function render() {
   const title = st.settings.name ? `${esc(st.settings.name)}'s Ledger` : 'Ledger';
   bubbles = {};
   const body = PAGES[r](), [left, right] = BAR[r]?.() || ['', ''];
+  const snap = M.snapshot(app), idx = (p) => NAV.findIndex(([id]) => id === p);
+  // Slide direction: later in time or further down the menu comes in from the right.
+  const dir = ui.lastRoute && ui.lastRoute !== r ? Math.sign(idx(r) - idx(ui.lastRoute)) : ui.slide;
+  ui.lastRoute = r; ui.slide = 0; ui.justOpened = null; ui.restored = null;
   app.innerHTML = `<div class="shell ${ui.navOpen ? '' : 'nav-closed'}"><nav id="nav" ${ui.navOpen ? '' : 'inert'}><div class="brand">${title}</div>
     ${NAV.map(([id, l]) => `<a href="#${id}" class="${id === r ? 'on' : ''}">${l}</a>`).join('')}
     <dl class="keys small"><dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Step through time</dd><dt><kbd>M</kbd><kbd>Y</kbd></dt><dd>Month or year</dd><dt><kbd>C</kbd></dt><dd>Compare</dd><dt><kbd>D</kbd></dt><dd>Display details</dd><dt><kbd>[</kbd></dt><dd>Hide this menu</dd></dl>
     <div class="status" id="status"></div></nav><main><div id="banner"></div>
     <div class="topbar"><div class="tb-row">
-      <div class="tb-side tb-left"><button class="navtoggle" data-act="nav" aria-label="${ui.navOpen ? 'Hide' : 'Show'} menu" aria-expanded="${ui.navOpen}" aria-controls="nav"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>${left}</div>
+      <div class="tb-side tb-left"><button class="navtoggle magnetic" data-act="nav" aria-expanded="${ui.navOpen}" aria-controls="nav"><span class="burger" aria-hidden="true"><i></i><i></i><i></i></span><span class="nt-label">${ui.navOpen ? 'Hide' : 'Show'} menu</span></button>${left}</div>
       <select class="pagepick" data-ch="page" aria-label="Page">${NAV.map(([id, l]) => `<option value="${id}"${id === r ? ' selected' : ''}>${l}</option>`).join('')}</select>
       <div class="tb-side tb-right">${right}</div></div>
       ${ui.compare && PERIOD_PAGES.has(r) ? compareRow() : ''}</div>
-    ${body}</main></div><div id="bubble" role="tooltip" hidden></div>`;
+    <div class="page-body ${dir > 0 ? 'from-right' : dir < 0 ? 'from-left' : ''}">${body}</div></main></div><div id="bubble" role="tooltip" hidden></div>
+    ${ui.undo ? `<div class="toast" role="status">Deleted “${esc(ui.undo.t.desc)}” <button data-act="undo">Undo</button></div>` : ''}`;
   renderStatus();
-  countUp();
+  M.play(app, snap, money);
 }
-// Big figures count up once when the period changes.
-function countUp() {
-  const key = route() + ui.period + ui.ym + ui.y;
-  if (ui.countKey === key || matchMedia('(prefers-reduced-motion: reduce)').matches) { ui.countKey = key; return; }
-  ui.countKey = key;
-  const els = [...app.querySelectorAll('[data-count]')], t0 = performance.now();
-  const tick = (t) => {
-    const k = Math.min(1, (t - t0) / 650), e = 1 - (1 - k) ** 3;
-    for (const el of els) el.textContent = money(+el.dataset.count * e, true);
-    if (k < 1) requestAnimationFrame(tick);
-  };
-  requestAnimationFrame(tick);
-}
-function periodControls() {
+const periodSeg = () => `<div class="seg"><button data-act="period" data-p="month" class="${ui.period === 'month' ? 'on' : ''}">Month</button><button data-act="period" data-p="year" class="${ui.period === 'month' ? '' : 'on'}">Year</button></div>`;
+function periodStepper() {
   const isM = ui.period === 'month', cur = isM ? ui.ym : String(ui.y);
   const list = [...new Set([cur, ...(isM ? C.months(st) : C.months(st).map((m) => m.slice(0, 4)))])].sort().reverse();
-  return `<div class="seg"><button data-act="period" data-p="month" class="${isM ? 'on' : ''}">Month</button><button data-act="period" data-p="year" class="${isM ? '' : 'on'}">Year</button></div>
-    <div class="stepper"><button data-act="step" data-n="-1" aria-label="Previous ${ui.period}">‹</button>
+  return `<div class="stepper"><button data-act="step" data-n="-1" aria-label="Previous ${ui.period}">‹</button>
       <select class="periodpick" data-ch="pickperiod" aria-label="Pick ${isM ? 'a month' : 'a year'}">${list.map((p) => `<option value="${p}"${p === cur ? ' selected' : ''}>${isM ? monthLabel(p) : p}</option>`).join('')}</select>
       <button data-act="step" data-n="1" aria-label="Next ${ui.period}">›</button></div>`;
 }
@@ -240,7 +234,7 @@ function overview() {
   const cur = C.summarize(st, st.txns.filter(inPeriod()));
   const cmp = comparison(); const c = cmp.s || {};
   const goal = (st.settings.goal || 0) * 100 * (isM ? 1 : 12);
-  const stat = (key, label, v, goodUp, cv, sub) => `<div class="card stat" style="--c:var(--m-${key})"><div class="label"><span class="dot"></span>${label}</div><div class="big num" data-count="${v}">${money(v, true)}</div>
+  const stat = (key, label, v, goodUp, cv, sub) => `<div class="card stat spot" style="--c:var(--m-${key})"><div class="label"><span class="dot"></span>${label}</div><div class="big num" data-count="${v}" data-ck="${key}">${money(v, true)}</div>
     <div class="small">${delta(v - (cv || 0), goodUp, cmp)}</div><div class="sub">${sub}</div></div>`;
   const expenseGroups = st.groups.filter((g) => g.kind !== 'income');
   const vals = expenseGroups.flatMap((g) => st.specs.filter((s) => s.group === g.id).map((s) => cur.bySpec[s.id] || 0));
@@ -253,7 +247,7 @@ function overview() {
       ${rows.length ? rows.map((s) => {
         const v = cur.bySpec[s.id], cv = c.bySpec?.[s.id] || 0, back = cur.backBySpec[s.id];
         const d = cmp.s ? v - cv : 0;
-        return `<div class="row" data-act="drill" data-spec="${s.id}" role="button" tabindex="0" title="See these transactions"><div class="name">${esc(s.name)}</div>
+        return `<div class="row" data-flip="row-${s.id}" data-act="drill" data-spec="${s.id}" role="button" tabindex="0" title="See these transactions"><div class="name">${esc(s.name)}</div>
           <div class="track"><i style="width:${Math.max(2, (Math.abs(v) / (inc ? Math.max(1, cur.income) : max)) * 100)}%;background:${C.specColor(st, s)}"></i></div>
           <div class="amt">${money(v)}</div><div class="pct">${pct(v, of)}%</div><div class="delta">${cmp.s && Math.round(d) ? `<span class="${d > 0 === inc ? 'good' : 'bad'}">${d > 0 ? '▲' : '▼'} ${short(Math.abs(d))}</span>` : ''}</div>
           ${back ? `<div class="note">${money(back)} paid back to you</div>` : ''}</div>`;
@@ -275,7 +269,7 @@ function savingsCard(cur, cmp, goal) {
   const parts = [[nec?.name || 'Necessary', cur.necessary, nec?.color], [non?.name || 'Non essential', cur.nonessential - cur.unassigned, non?.color], ['Saved', Math.max(0, cur.savings), METRIC.savings]];
   const whole = Math.max(1, cur.income, parts.reduce((a, p) => a + Math.max(0, p[1]), 0));
   const cr = cmp.s && cmp.s.income > 0 ? Math.round((cmp.s.savings / cmp.s.income) * 100) : null;
-  return `<div class="card savings-card"><h2><span class="dot" style="background:var(--m-savings)"></span>Savings</h2>
+  return `<div class="card savings-card spot"><h2><span class="dot" style="background:var(--m-savings)"></span>Savings</h2>
     <div class="ring-row"><svg viewBox="0 0 128 128" width="128" height="128" aria-hidden="true"><circle cx="64" cy="64" r="${r}" fill="none" stroke="var(--soft)" stroke-width="14"/>
       ${rate > 0 ? `<circle cx="64" cy="64" r="${r}" fill="none" stroke="var(--m-savings)" stroke-width="14" stroke-linecap="round" stroke-dasharray="${Math.max(0, Math.min(1, rate)) * circ} ${circ}" transform="rotate(-90 64 64)"/>` : ''}</svg>
       <div><div class="ring-num ${rate < 0 ? 'bad' : ''}">${cur.income > 0 ? Math.round(rate * 100) + '%' : '—'}</div>
@@ -350,7 +344,7 @@ function breakdown() {
   tips.whole = `<div class="tip-head">${esc(periodName())}</div><div class="tip-big">${money(cur.income, true)}</div><p class="muted small">earned. Point at any part of the picture to see what is inside it.</p>
     <ol class="list-rank small">${parts.map((p) => `<li><span><span class="dot" style="background:${p.color}"></span>${esc(p.name)}</span><span class="num">${money(p.v, true)}</span></li>`).join('')}</ol>`;
   const cmpTxns = cmp.s && ui.cmp !== 'avg' ? st.txns.filter(ui.period === 'month' ? C.inMonth(ui.cmp === 'custom' ? ui.cmpTo : shiftMonth(ui.ym, ui.cmp === 'lastyear' ? -12 : -1)) : C.inYear(ui.cmp === 'custom' ? ui.cmpTo : ui.y - 1)) : [];
-  return `<div class="page-title"><h1><span data-count="${cur.income}">${money(cur.income, true)}</span> <span class="h1-sub">came in during ${esc(periodName())}</span></h1>
+  return `<div class="page-title"><h1><span data-count="${cur.income}" data-ck="bd-income">${money(cur.income, true)}</span> <span class="h1-sub">came in during ${esc(periodName())}</span></h1>
       <p class="lede">${over > 0 ? `You spent ${money(over, true)} more than you earned.` : `Here's where it went. ${money(cur.savings, true)} of it stayed with you.`}</p></div>
     <div class="expanders">${parts.map((p) => `<span class="exp" style="--c:${p.color}"><span class="dot"></span>${esc(p.name)} <b class="num">${money(p.v, true)}</b> <span class="muted">${pct(p.v, cur.income || p.v)}%</span></span>`).join('')}</div>
     <p class="muted small hint">${ui.details ? 'Showing every piece. Untick Display details to fold them back.' : 'Point at a column to see what it is made of.'}</p>
@@ -460,7 +454,7 @@ function highlights() {
   const freq = Object.entries(cnt).sort((a, b) => b[1] - a[1]).slice(0, 8);
   const biggest = expense.filter((t) => t.type === 'n').sort((a, b) => b.amt - a.amt)[0];
   const n = ms.length;
-  const card = (label, big, sub) => `<div class="card hl"><div class="muted small">${label}</div><div class="big num">${big}</div><div class="muted small">${sub}</div></div>`;
+  const card = (label, big, sub) => `<div class="card hl spot"><div class="muted small">${label}</div><div class="big num">${big}</div><div class="muted small">${sub}</div></div>`;
   return `<p class="lede">The standouts from everything you have tracked.</p><div class="grid g3">
     ${card('Tracking for', `${Math.floor(days / 365)} yrs, ${days % 365} days`, `${st.txns.length.toLocaleString()} transactions since ${dayLabel(dates[0])}, ${dates[0].slice(0, 4)}`)}
     ${card('Saved, all time', money(all.savings, true), `${all.income > 0 ? Math.round((all.savings / all.income) * 100) : 0}% of everything you earned`)}
@@ -531,13 +525,13 @@ function txRows() {
   for (const g of groups.slice(0, ui.limit)) {
     const t = g.items[0], m = t.date.slice(0, 7);
     if (m !== month) { month = m; h += `<tr class="month"><td colspan="4">${monthLabel(m)}</td></tr>`; }
-    const many = g.items.length > 1, open = ui.open.has(t.id);
-    h += `<tr class="click" data-act="${many ? 'toggle' : 'edit'}" data-id="${t.id}"><td class="muted" style="width:90px">${dayLabel(g.items[g.items.length - 1].date)}${many && g.items[0].date !== g.items[g.items.length - 1].date ? '–' + new Date(t.date + 'T12:00').getDate() : ''}</td>
+    const many = g.items.length > 1, open = ui.open.has(t.id), grow = ui.justOpened === t.id ? ' grow-in' : '';
+    h += `<tr class="click${g.items.some((x) => x.id === ui.restored) ? ' returning' : ''}" data-act="${many ? 'toggle' : 'edit'}" data-id="${t.id}"><td class="muted" style="width:90px">${dayLabel(g.items[g.items.length - 1].date)}${many && g.items[0].date !== g.items[g.items.length - 1].date ? '–' + new Date(t.date + 'T12:00').getDate() : ''}</td>
       <td>${esc(g.desc)}${many ? `<span class="count">×${g.items.length} ${open ? '▾' : '▸'}</span>` : ''}</td><td>${chip(t)}</td><td class="amt">${amountCell({ ...t, amt: g.amt })}</td></tr>`;
-    if (ui.editing === t.id && !many) h += `<tr><td colspan="4">${txForm(t)}</td></tr>`;
+    if (ui.editing === t.id && !many) h += `<tr class="${grow}"><td colspan="4">${txForm(t)}</td></tr>`;
     if (many && open) for (const it of g.items) {
-      h += `<tr class="click" data-act="edit" data-id="${it.id}"><td class="muted small" style="padding-left:20px">${dayLabel(it.date)}</td><td class="small">${esc(it.desc)}</td><td></td><td class="amt small">${amountCell(it)}</td></tr>`;
-      if (ui.editing === it.id) h += `<tr><td colspan="4">${txForm(it)}</td></tr>`;
+      h += `<tr class="click${grow}" data-act="edit" data-id="${it.id}"><td class="muted small" style="padding-left:20px">${dayLabel(it.date)}</td><td class="small">${esc(it.desc)}</td><td></td><td class="amt small">${amountCell(it)}</td></tr>`;
+      if (ui.editing === it.id) h += `<tr class="${ui.justOpened === it.id ? 'grow-in' : ''}"><td colspan="4">${txForm(it)}</td></tr>`;
     }
   }
   if (!groups.length) h = '<tr><td colspan="4" class="muted">No transactions match.</td></tr>';
@@ -653,7 +647,8 @@ function categories() {
     return `<div class="cat-group card"><div class="gh"><input type="color" value="${g.color}" data-ch="gcolor" data-g="${g.id}" aria-label="Group color">
         <input type="text" value="${esc(g.name)}" data-ch="gname" data-g="${g.id}" style="font-weight:600;width:240px"><span class="muted small">counts as ${kinds[g.kind]}</span>
         ${ss.length ? '' : `<button class="link danger" data-act="gdel" data-g="${g.id}">Remove group</button>`}</div>
-      ${ss.map((s, i) => `<div class="cat-row ${s.archived ? 'archived' : ''}">
+      ${ss.map((s, i) => `<div class="cat-row ${s.archived ? 'archived' : ''}" data-row="${s.id}" data-flip="cat-${s.id}">
+        <button class="grip" data-grip aria-label="Drag to reorder ${esc(s.name)}" title="Drag to reorder"><svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><g fill="currentColor"><circle cx="2" cy="3" r="1.4"/><circle cx="8" cy="3" r="1.4"/><circle cx="2" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="2" cy="13" r="1.4"/><circle cx="8" cy="13" r="1.4"/></g></svg></button>
         <input type="color" value="${C.specColor(st, s)}" data-ch="scolor" data-s="${s.id}" aria-label="Color for ${esc(s.name)}">
         <input type="text" value="${esc(s.name)}" data-ch="sname" data-s="${s.id}">
         <span class="muted small">${count[s.id] || 0} txns</span>
@@ -662,7 +657,7 @@ function categories() {
         <button class="link danger" data-act="sdel" data-s="${s.id}">Delete</button></div>
         ${ui.deleting === s.id ? `<div class="banner">Move its ${count[s.id]} transactions to <select id="moveto">${specOptions('n', '').replace(`<option value="${s.id}">${esc(s.name)}</option>`, '')}</select>
           <button class="danger" data-act="sdelgo" data-s="${s.id}">Delete ${esc(s.name)}</button><button data-act="sdelno">Cancel</button></div>` : ''}`).join('')}
-      <div class="cat-row"><span></span><input type="text" placeholder="New specificity" id="new-${g.id}"><span></span><span></span><span></span><button data-act="sadd" data-g="${g.id}">Add</button></div></div>`;
+      <div class="cat-row"><span></span><span></span><input type="text" placeholder="New specificity…" id="new-${g.id}"><span></span><span></span><span></span><button data-act="sadd" data-g="${g.id}">Add</button></div></div>`;
   };
   const askRows = Object.entries(st.ask).map(([d, ids]) => `<li><span><b>${esc(d)}</b> → ${ids.filter(spec).map((id) => esc(spec(id).name)).join(', ')}</span><button class="link danger" data-act="askdel" data-d="${esc(d)}">Remove</button></li>`).join('');
   return `${descList()}
@@ -705,14 +700,14 @@ function settings() {
 // ---------- events ----------
 const acts = {
   reconnect: async () => { if (await store.reconnect()) await store.backup(st); renderStatus(); },
-  step: (el) => { const n = +el.dataset.n; if (ui.period === 'month') ui.ym = shiftMonth(ui.ym, n); else ui.y += n; render(); },
+  step: (el) => { const n = +el.dataset.n; ui.slide = n; if (ui.period === 'month') ui.ym = shiftMonth(ui.ym, n); else ui.y += n; render(); },
   period: (el) => { ui.period = el.dataset.p; ui.cmp = 'prev'; ui.cmpTo = ''; render(); },
   cmp: (el) => { ui.cmp = el.dataset.k; render(); },
   hy: (el) => { ui.hy = +el.dataset.y; render(); },
   nav: () => { // toggled in place so the menu slides instead of snapping
     ui.navOpen = !ui.navOpen; localStorage.setItem('ledger.nav', ui.navOpen ? 'open' : 'closed');
     $('.shell').classList.toggle('nav-closed', !ui.navOpen); $('#nav').inert = !ui.navOpen;
-    const b = $('.navtoggle'); b.setAttribute('aria-expanded', ui.navOpen); b.setAttribute('aria-label', `${ui.navOpen ? 'Hide' : 'Show'} menu`);
+    const b = $('.navtoggle'); b.setAttribute('aria-expanded', ui.navOpen); b.querySelector('.nt-label').textContent = `${ui.navOpen ? 'Hide' : 'Show'} menu`;
   },
   day: (el) => { Object.assign(ui, { fMonth: el.dataset.d, fSpec: '', fGroup: '', q: '' }); location.hash = 'transactions'; },
   drill: (el) => { Object.assign(ui, { fSpec: el.dataset.spec, fGroup: '', q: '', fMonth: ui.period === 'month' ? ui.ym : String(ui.y) }); location.hash = 'transactions'; },
@@ -720,13 +715,24 @@ const acts = {
   tspec: (el) => { const id = el.dataset.s; ui.trendSpecs.has(id) ? ui.trendSpecs.delete(id) : ui.trendSpecs.add(id); render(); },
   tclear: () => { ui.trendSpecs.clear(); render(); },
   add: () => { ui.adding = true; ui.editing = null; ui.hint = null; render(); $('#txform [name=desc]').focus(); },
-  edit: (el) => { ui.editing = ui.editing === el.dataset.id ? null : el.dataset.id; ui.adding = false; ui.hint = null; render(); },
-  toggle: (el) => { const id = el.dataset.id; ui.open.has(id) ? ui.open.delete(id) : ui.open.add(id); render(); },
+  edit: (el) => { ui.editing = ui.editing === el.dataset.id ? null : el.dataset.id; ui.justOpened = ui.editing; ui.adding = false; ui.hint = null; render(); },
+  toggle: (el) => { const id = el.dataset.id; ui.open.has(id) ? ui.open.delete(id) : (ui.open.add(id), ui.justOpened = id); render(); },
   more: () => { ui.limit += 250; $('#txlist').innerHTML = txRows(); },
   clearf: () => { Object.assign(ui, { q: '', fGroup: '', fSpec: '', fMonth: '' }); render(); },
   txsave: saveForm,
   txcancel: () => { ui.editing = null; ui.adding = false; render(); },
-  txdel: () => { const { id, desc } = readForm(); if (confirm(`Delete “${desc}”? This cannot be undone.`)) { st.txns = st.txns.filter((t) => t.id !== id); ui.editing = null; commit(); } },
+  txdel: () => { // no "are you sure": it leaves visibly and Undo brings it back to the same spot
+    const { id } = readForm(), t = st.txns.find((x) => x.id === id); if (!t) return;
+    const rows = [app.querySelector(`tr[data-id="${id}"]`), $('#txform')?.closest('tr')].filter(Boolean);
+    const done = () => {
+      st.txns = st.txns.filter((x) => x.id !== id); ui.editing = null;
+      clearTimeout(ui.undo?.timer); ui.undo = { t, timer: setTimeout(() => { ui.undo = null; $('.toast')?.classList.add('gone'); }, 8000) };
+      commit();
+    };
+    if (M.still()) return done();
+    Promise.all(rows.map((r) => r.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(-24px)' }], { duration: 220, easing: 'ease-in', fill: 'forwards' }).finished)).then(done);
+  },
+  undo: () => { if (!ui.undo) return; clearTimeout(ui.undo.timer); st.txns.push(ui.undo.t); ui.restored = ui.undo.t.id; ui.undo = null; commit(); },
   usemean: (el) => { $('#txform [name=desc]').value = el.dataset.v; ui.hint = null; saveForm(); },
   impcancel: () => { ui.drafts = null; ui.skipped = 0; ui.skipKeys = []; render(); },
   impsave: saveImport,
@@ -793,7 +799,7 @@ const acts = {
 };
 const changes = {
   page: (el) => { location.hash = el.value; },
-  pickperiod: (el) => { if (ui.period === 'month') ui.ym = el.value; else ui.y = +el.value; render(); },
+  pickperiod: (el) => { const cur = ui.period === 'month' ? ui.ym : String(ui.y); ui.slide = Math.sign(el.value.localeCompare(cur)); if (ui.period === 'month') ui.ym = el.value; else ui.y = +el.value; render(); },
   compare: (el) => { ui.compare = el.checked; render(); },
   cmpto: (el) => { ui.cmpTo = el.value; render(); },
   details: (el) => { ui.details = el.checked; render(); },
@@ -842,6 +848,12 @@ const inputs = {
   rq: (el) => { ui.rq = el.value; $('#retag').innerHTML = retagHtml(); },
   ddesc: (el) => { const d = ui.drafts[+el.closest('tr').dataset.i]; d.desc = el.value; el.classList.toggle('invalid', d.include && !d.desc.trim()); refreshImportHead(); },
 };
+// A dragged specificity lands at position `to` among its group's specificities.
+function dropSpec(id, to) {
+  const s = spec(id); if (!s) return;
+  const sibs = st.specs.filter((x) => x.group === s.group && x !== s); sibs.splice(to, 0, s);
+  st.specs = st.specs.filter((x) => x.group !== s.group).concat(sibs); commit();
+}
 // One floating bubble follows the mouse over anything with data-bub.
 function moveBubble(e) {
   const b = $('#bubble'); if (!b) return;
