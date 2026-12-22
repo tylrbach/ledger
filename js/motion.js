@@ -96,3 +96,25 @@ export function dragRows(app, onDrop) {
     addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   });
 }
+
+// Drag a box onto another to swap them. The box follows the pointer and the one under it lights up.
+export function dragBoxes(app, onSwap) {
+  app.addEventListener('pointerdown', (e) => {
+    const grip = e.target.closest('[data-swap]'); if (!grip || e.button !== 0) return;
+    e.preventDefault();
+    const box = grip.closest('[data-box]'), x0 = e.clientX, y0 = e.clientY; let over = null;
+    box.classList.add('dragging'); box.style.pointerEvents = 'none'; document.body.classList.add('is-dragging');
+    const move = (ev) => {
+      box.style.transform = `translate(${ev.clientX - x0}px, ${ev.clientY - y0}px)`;
+      const t = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-box]') || null;
+      if (t !== over) { over?.classList.remove('drop-to'); over = t; over?.classList.add('drop-to'); }
+    };
+    const up = (ev) => {
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      document.body.classList.remove('is-dragging');
+      if (over && ev.type === 'pointerup') return onSwap(box.dataset.box, over.dataset.box);
+      box.classList.remove('dragging'); over?.classList.remove('drop-to'); box.style.transform = box.style.pointerEvents = '';
+    };
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  });
+}

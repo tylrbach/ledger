@@ -35,6 +35,8 @@ export function defaultState() {
     places: {}, // where imports came from -> date of the last one
     formats: {}, // header line -> how to read that file
     goals: [], // {id, name, target, by, track, start {date, v}, adds [{date, amt}]}
+    // home: {on, saves [{name, boxes [widget id | [id, id]]}]}, missing until you customize; recapOff: Monday of the last recap you dismissed
+    // a category may carry quiet: true (counted everywhere, never named in recaps and highlights)
     // targets: spending limits and income goals {id, spec, per, rule, amt}; missing until you change the starting set
     seen: [], // import keys already handled
   };
@@ -343,6 +345,7 @@ export function applyUpdate(st, u) {
     b.links = m.links; b.spec = null; n.matched++;
   }
   for (const a of u.accounts || []) { const t = account(st, a.id, a.name, a.kind); for (const k of ['points', 'basis', 'moves']) t[k] = { ...a[k], ...t[k] }; if (a.until) t.until = a.until; n.accounts = (n.accounts || 0) + 1; }
+  for (const id of u.quiet || []) { const s = specById(st, id); if (s) s.quiet = true; }
   for (const [k, d] of Object.entries(u.places || {})) if (((st.places ||= {})[k] || '') < d) st.places[k] = d;
   for (const r of u.bankRules || []) if (!(st.bankRules ||= []).some((x) => x.match === r.match)) { st.bankRules.push(r); n.rules++; }
   return n;
@@ -351,6 +354,7 @@ export function applyUpdate(st, u) {
 // ---------- net worth ----------
 export function account(st, id, name, kind) {
   let a = (st.accounts ||= []).find((x) => x.id === id);
+  if (!a && id.startsWith('cap-')) { a = st.accounts.find((x) => x.id === 'cap'); if (a) a.id = id; } // a checking balance you typed becomes the imported account
   if (!a) st.accounts.push((a = { id, name, kind, points: {}, basis: {}, moves: {} }));
   return a;
 }
@@ -408,6 +412,62 @@ export function goalStatus(st, g, today) {
   if (!g.by) return { ...r, state: 'open' };
   const due = (g.target - g.start.v) * Math.min(1, days / Math.max(1, daysBetween(g.start.date, g.by)));
   return { ...r, state: gained >= due * 1.05 ? 'ahead' : gained >= due * 0.95 ? 'on' : 'behind' };
+}
+
+// ---------- looking ahead and looking back ----------
+export const addDays = (d, n) => { const [y, m, x] = d.split('-').map(Number); return isoDay(new Date(y, m - 1, x + n)); };
+export const monday = (d) => addDays(d, -((new Date(d + 'T12:00').getDay() + 6) % 7));
+const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
+const isSpend = (st, t) => t.type !== 'inv' && !!t.spec && !!groupOf(st, t.spec) && groupOf(st, t.spec).kind !== 'income';
+const named = (st, t) => t.type === 'n' && isSpend(st, t) && !specById(st, t.spec).quiet; // purchases that may be called out by name
+const billNames = (reps) => new Set(reps.filter((r) => r.as === 'bill' || r.as === 'sub').map((r) => r.desc));
+// Every repeat still to come up to a day, following each rhythm: [{r, date}].
+export function upcoming(reps, until) {
+  return reps.filter((r) => r.as !== 'ask' && !r.stopped).flatMap((r) => { const out = []; for (let d = r.next; d <= until; d = nextDate(d, r.every)) out.push({ r, date: d }); return out; }).sort((a, b) => a.date.localeCompare(b.date));
+}
+const total = (due, pay) => due.reduce((a, x) => a + ((x.r.as === 'pay') === pay ? x.r.amt : 0), 0);
+// Where this month is heading: what already happened + bills and paydays still due + your usual everyday spending for the days left.
+// daily: the middle one of your last six full months, bills left out, so a single big month does not steer it.
+export function forecast(st, list, reps, now, ahead = 0) {
+  const ym = now.slice(0, 7), days = (m) => new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate(), skip = billNames(reps), first = list.reduce((a, t) => (t.date < a ? t.date : a), '9').slice(0, 7);
+  const past = [1, 2, 3, 4, 5, 6].map((n) => addMonths(ym, -n)).filter((m) => m >= first), everyday = (m) => list.reduce((a, t) => a + (t.date.startsWith(m) && isSpend(st, t) && !skip.has(t.desc) ? net(t) : 0), 0) / days(m);
+  const daily = past.length ? Math.max(0, median(past.map(everyday))) : 0, s = summarize(st, list.filter((t) => t.date.startsWith(ym) && t.date <= now));
+  const newest = list.reduce((a, t) => (t.date <= now && t.date > a ? t.date : a), ''), known = newest.startsWith(ym) ? +newest.slice(8) : 0; // days after your newest transaction are not known yet
+  const all = upcoming(reps, addMonths(ym, ahead) + '-31'), due = all.filter((x) => x.date.slice(0, 7) <= ym), rest = Math.round(daily * (days(ym) - known)), bills = total(due, false), pay = total(due, true);
+  const spendEnd = s.spending + bills + rest, incomeEnd = s.income + pay;
+  const later = Array.from({ length: ahead }, (_, i) => { const m = addMonths(ym, i + 1), d = all.filter((x) => x.date.startsWith(m)), spending = total(d, false) + Math.round(daily * days(m)), income = total(d, true); return { m, income, spending, savings: income - spending, bills: total(d, false) }; });
+  return { spent: s.spending, income: s.income, bills, pay, rest, daily: Math.round(daily), due, spendEnd, incomeEnd, saveEnd: incomeEnd - spendEnd, later };
+}
+// What is left of this month's income once bills still due and the savings goal are set aside, and per day.
+export function safeToSpend(f, goal, now) {
+  const left = f.incomeEnd - f.spent - f.bills - goal, days = new Date(+now.slice(0, 4), +now.slice(5, 7), 0).getDate() - +now.slice(8) + 1;
+  return { left, days, perDay: Math.max(0, Math.round(left / days)) };
+}
+// One Monday to Sunday week, against the eight weeks before it.
+export function recap(st, list, reps, from) {
+  const skip = billNames(reps), first = list.reduce((a, t) => (t.date < a ? t.date : a), '9'), week = (a) => { const b = addDays(a, 6); return list.filter((t) => t.date >= a && t.date <= b); };
+  const sum = (l, f = () => true) => l.reduce((a, t) => a + (isSpend(st, t) && f(t) ? net(t) : 0), 0), now = week(from), before = Array.from({ length: 8 }, (_, i) => addDays(from, -7 * (i + 1))).filter((d) => d >= first).map(week);
+  const cats = [...new Set([now, ...before].flat().filter((t) => isSpend(st, t) && !specById(st, t.spec).quiet).map((t) => t.spec))].map((id) => { const f = (t) => t.spec === id && !skip.has(t.desc); return { id, v: sum(now, f), usual: Math.round(mean(before.map((w) => sum(w, f)))) }; }); // monthly bills would look like a quiet week three times out of four
+  const buys = now.filter((t) => named(st, t)), days = Array.from({ length: 7 }, (_, i) => { const date = addDays(from, i), l = now.filter((t) => t.date === date); return { date, v: sum(l), quiet: !l.some((t) => t.type === 'n' && isSpend(st, t) && !skip.has(t.desc)) }; });
+  return { from, to: addDays(from, 6), spent: sum(now), usual: Math.round(mean(before.map((w) => sum(w)))), n: buys.length, days, cats: cats.sort((a, b) => b.v - b.usual - (a.v - a.usual)),
+    top: buys.filter((t) => !skip.has(t.desc)).sort((a, b) => b.amt - a.amt).slice(0, 3), bills: now.filter((t) => t.type === 'n' && skip.has(t.desc) && isSpend(st, t)),
+    income: now.reduce((a, t) => a + (t.type === 'n' && groupOf(st, t.spec)?.kind === 'income' ? t.amt : 0), 0),
+    back: st.txns.reduce((a, t) => a + (t.type === 'back' && t.date >= from && t.date <= addDays(from, 6) ? t.amt : 0), 0) };
+}
+// Days this month without a purchase, bills aside, up to your newest transaction.
+export function noSpend(st, list, reps, now) {
+  const skip = billNames(reps), ym = now.slice(0, 7), newest = list.reduce((a, t) => (t.date <= now && t.date > a ? t.date : a), ''), spent = new Set(list.filter((t) => t.type === 'n' && isSpend(st, t) && !skip.has(t.desc)).map((t) => t.date));
+  const days = []; for (let d = ym + '-01'; d <= newest; d = addDays(d, 1)) days.push({ date: d, free: !spent.has(d) });
+  let run = 0, best = 0; for (const d of days) { run = d.free ? run + 1 : 0; best = Math.max(best, run); }
+  return { days, free: days.filter((d) => d.free).length, best };
+}
+// Purchases on this date in earlier years, or the nearest day within three when there were none.
+export function onThisDay(st, list, now) {
+  const out = [], l = list.filter((t) => named(st, t)), first = l.reduce((a, t) => (t.date < a ? t.date : a), '9');
+  for (let y = +now.slice(0, 4) - 1; y >= +first.slice(0, 4); y--) for (const off of [0, -1, 1, -2, 2, -3, 3]) {
+    const d = addDays(y + now.slice(4), off), hit = l.filter((t) => t.date === d).sort((a, b) => b.amt - a.amt); if (hit.length) { out.push({ date: d, off, items: hit.slice(0, 3) }); break; }
+  }
+  return out;
 }
 
 // ---------- numbers ----------

@@ -1,7 +1,7 @@
 // Run: node --test test/   (fixtures are made up; never put real data in this repo)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultState, parseBankCsv, importKeys, classify, learn, merchantKey, summarize, didYouMean, groupNights, toCents, slug, flow, suggest, attention, applyUpdate, isState, isoDay, repeats, nextDate, sources, readCsv, readRows, toDate, valueAt, worthAt, putIn, ruleAmount, targetStatus, goalStatus } from '../js/core.js';
+import { defaultState, parseBankCsv, importKeys, classify, learn, merchantKey, summarize, didYouMean, groupNights, toCents, slug, flow, suggest, attention, applyUpdate, isState, isoDay, repeats, nextDate, sources, readCsv, readRows, toDate, valueAt, worthAt, putIn, ruleAmount, targetStatus, goalStatus, account, addDays, monday, upcoming, forecast, safeToSpend, recap, noSpend, onThisDay } from '../js/core.js';
 
 const CHK = `Account Number,Transaction Description,Transaction Date,Transaction Type,Transaction Amount,Balance
 1111,Deposit from ACME CO PAYROLL,12/18/26,Credit,1000.50,2000
@@ -182,4 +182,40 @@ test('limits, income goals and savings goals', () => {
   const st = defaultState(), g = { target: 1000, by: '2026-12-31', track: 'manual', start: { date: '2026-01-01', v: 0 }, adds: [{ date: '2026-02-01', amt: 600 }] };
   const day = (d) => goalStatus(st, g, d); assert.deepEqual([day('2026-01-10').state, day('2026-07-01').state, day('2026-12-01').state, day('2026-07-01').finish], ['new', 'ahead', 'behind', '2026-10-30']);
   assert.equal(goalStatus(st, { ...g, track: 'nope' }, '2026-07-01').state, 'nodata');
+});
+
+// Six months of rent on the 1st, pay every two weeks and $10 of groceries a day.
+function steady() {
+  const st = defaultState(); let n = 0; const add = (date, desc, spec, amt, x = {}) => st.txns.push({ id: 'z' + n++, date, desc, spec, amt, type: 'n', ...x });
+  for (let d = '2026-01-01'; d <= '2026-07-15'; d = addDays(d, 1)) { add(d, 'Market', 's_groceries', 1000); if (d.endsWith('-01')) add(d, 'Rent', 's_housing', 90000); }
+  for (let d = '2026-01-02'; d <= '2026-07-15'; d = addDays(d, 14)) add(d, 'Acme', 's_salary', 100000);
+  return { st, add };
+}
+test('forecast adds bills, paydays and the usual everyday spending still to come', () => {
+  const { st } = steady(), list = flow(st).list, reps = repeats(st, '2026-07-15'), f = forecast(st, list, reps, '2026-07-15', 1);
+  assert.deepEqual([f.daily, f.spent, f.bills, f.rest, f.spendEnd], [1000, 105000, 0, 16000, 121000]);
+  assert.deepEqual([f.income, f.pay, f.saveEnd], [100000, 200000, 179000]); // July 3 happened; July 17 and 31 are due
+  assert.deepEqual(f.later, [{ m: '2026-08', income: 200000, spending: 121000, savings: 79000, bills: 90000 }]);
+  assert.deepEqual(safeToSpend(f, 10000, '2026-07-15'), { left: 185000, days: 17, perDay: 10882 });
+  assert.equal(safeToSpend({ ...f, incomeEnd: 0 }, 0, '2026-07-15').perDay, 0);
+  assert.deepEqual(forecast(defaultState(), [], [], '2026-07-15', 2).later.map((x) => x.spending), [0, 0]);
+});
+test('weekly recap names purchases, not bills or quiet categories', () => {
+  const { st, add } = steady(); add('2026-07-08', 'Guitar', 's_shopping', 25000); add('2026-07-09', 'Diner', 's_dining', 50000); add('2026-07-10', 'Pal', 's_shopping', 500, { type: 'back' });
+  st.specs.find((x) => x.id === 's_dining').quiet = true;
+  const r = recap(st, flow(st).list, repeats(st, '2026-07-15'), monday('2026-07-12'));
+  assert.deepEqual([r.from, r.to, r.spent, r.back], ['2026-07-06', '2026-07-12', 7000 + 25000 + 50000 - 500, 500]);
+  assert.equal(r.top[0].desc, 'Guitar'); assert.ok(!r.cats.some((c) => c.id === 's_dining')); assert.deepEqual([r.cats[0].id, r.cats[0].v, r.cats[0].usual], ['s_shopping', 24500, 0]);
+  assert.equal(r.days.reduce((a, d) => a + d.v, 0), r.spent);
+  assert.equal(monday('2026-07-06'), '2026-07-06');
+});
+test('no-spend days and on this day', () => {
+  const st = defaultState(), T = (date, desc = 'A', spec = 's_dining') => st.txns.push({ id: date + desc, date, desc, spec, amt: 100, type: 'n' });
+  ['2024-07-04', '2025-07-03', '2026-07-02', '2026-07-06'].forEach((d) => T(d)); const n = noSpend(st, st.txns, [], '2026-07-20');
+  assert.deepEqual([n.days.length, n.free, n.best], [6, 4, 3]);
+  assert.deepEqual(onThisDay(st, st.txns, '2026-07-04').map((x) => [x.date, x.off]), [['2025-07-03', -1], ['2024-07-04', 0]]);
+});
+test('a typed checking balance joins the imported account', () => {
+  const st = defaultState(); account(st, 'cap', 'Checking', 'cash').points['2026-01-01'] = 5; account(st, 'cap-1', 'Checking', 'cash').points['2026-01-02'] = 6;
+  assert.deepEqual([st.accounts.length, st.accounts[0].id, st.accounts[0].points], [1, 'cap-1', { '2026-01-01': 5, '2026-01-02': 6 }]);
 });
