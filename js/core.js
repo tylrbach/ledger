@@ -25,8 +25,11 @@ export function defaultState() {
     groups: DEFAULT_GROUPS.map((g) => ({ ...g })),
     specs,
     txns: [], // {id, date:'YYYY-MM-DD', spec, desc, amt (cents, >0; 'inv' may be <0), type:'n'|'back'|'inv'}
+    // A repayment ('back') may also carry: links [{id, amt}] to purchases, on 'YYYY-MM' (month its category applies to), credit true (saved for later).
+    // Any transaction may carry: ok ['vague'|'dup'] (reviewed), raw (the bank's text), acct ('chk'|'card').
     rules: {}, // merchantKey -> {desc, spec, type}
-    ask: { Uber: [id('Going Out (Drinks)'), id('Travel / Vacation'), id('Transportation')], 'From Mom': [id('Gift Received')] },
+    ask: { Uber: [id('Going Out (Drinks)'), id('Travel / Vacation'), id('Transportation')] },
+    bankRules: [], // your own import rules: {match, desc, note}, matched against the bank's text
     seen: [], // import keys already handled
   };
 }
@@ -109,9 +112,11 @@ export function classify(row, st) {
   // shortcut: OnePay pattern is a guess until a real OnePay payment shows up in a checking export.
   if (/CRCARDPMT|AUTOPAY PYMT|MOBILE PYMT|ONEPAY|ONE PAY/.test(R) || (row.cat === 'Payment/Credit' && /PYMT|PAYMENT/.test(R)))
     return { skip: 'Card payment (money moving between your own accounts)' };
-  if (/SCHWAB/.test(R)) return { ...draft, type: 'inv', spec: null, desc: 'Schwab', amt: row.dir === 'out' ? row.amt : -row.amt };
+  const broker = R.match(/SCHWAB|FIDELITY|VANGUARD|ROBINHOOD|BROKERAGE/);
+  if (broker) return { ...draft, type: 'inv', spec: null, desc: titleCase(broker[0]), amt: row.dir === 'out' ? row.amt : -row.amt };
   if (/MONTHLY INTEREST PAID/.test(R)) return { ...draft, desc: 'Interest', spec: sp('Investment Income') };
-  if (/SIMPLY CHECKING/.test(R)) return withAsk({ ...draft, desc: 'From Mom', note: 'Gift, or paying you back?' }, st);
+  const own = (st.bankRules || []).find((b) => R.includes(b.match.toUpperCase()));
+  if (own) return withAsk({ ...draft, desc: own.desc, note: own.note || '' }, st);
   if (BLANK_RE.test(R)) return { ...draft, type: row.dir === 'in' ? 'back' : 'n', note: 'Add what this was for' };
   const rule = st.rules[merchantKey(row.raw)];
   if (rule && (!rule.spec || specById(st, rule.spec))) return withAsk({ ...draft, desc: rule.desc, spec: rule.spec, type: rule.type }, st);
@@ -160,8 +165,83 @@ export function usualFor(st, desc) {
   return { type, spec: spec === 'null' ? null : spec };
 }
 
+// ---------- dates ----------
+// The local calendar day; toISOString() is UTC and turns into tomorrow every evening in the US.
+export const isoDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+// ---------- repayments ----------
+const isPurchase = (st, t) => t?.type === 'n' && t.spec && groupOf(st, t.spec)?.kind !== 'income';
+// The transactions every total is built from. A repayment matched to a purchase counts in that purchase's month, category and name;
+// money beyond what the purchases cost waits as credit and is left out until it is used.
+// Returns list, paid {purchaseId: cents repaid}, credit {repaymentId: cents waiting}.
+export function flow(st) {
+  const byId = new Map(st.txns.map((t) => [t.id, t])), list = [], paid = {}, credit = {};
+  for (const t of st.txns) {
+    if (t.type !== 'back') { list.push(t); continue; }
+    let left = t.amt, linked = false;
+    for (const l of t.links || []) {
+      const p = byId.get(l.id); if (!isPurchase(st, p)) continue; // purchase deleted or recategorized: that part is unmatched again
+      linked = true;
+      const amt = Math.min(l.amt, left, p.amt - (paid[p.id] || 0)); if (amt <= 0) continue;
+      paid[p.id] = (paid[p.id] || 0) + amt; left -= amt;
+      list.push({ ...t, date: p.date, spec: p.spec, desc: p.desc, amt });
+    }
+    if (!left) continue;
+    if (t.spec) list.push({ ...t, date: t.on ? t.on + '-01' : t.date, amt: left });
+    else if (t.credit || linked) credit[t.id] = left;
+    else list.push({ ...t, amt: left });
+  }
+  return { list, paid, credit };
+}
+// Purchases a repayment may belong to: exact shares (all, 1/2 ... 1/5) first, then the closest in time that are big enough.
+export function suggest(st, back, paid, n = 6) {
+  const out = [];
+  for (const p of st.txns) {
+    if (!isPurchase(st, p)) continue;
+    const days = (Date.parse(back.date) - Date.parse(p.date)) / 864e5, open = p.amt - (paid[p.id] || 0);
+    if (days < -7 || days > 60 || open <= 0) continue;
+    const share = [1, 2, 3, 4, 5].find((k) => Math.abs(p.amt / k - back.amt) <= (k === 1 ? 5 : 50)) || 0;
+    if (!share && open < back.amt) continue;
+    out.push({ p, share, score: (share ? 0 : 100) + Math.abs(days) + (p.desc === back.desc ? -50 : 0) });
+  }
+  return out.sort((a, b) => a.score - b.score).slice(0, n);
+}
+const VAGUE_RE = /^(venmo|cash app|apple cash|zelle|check|paypal)$/i;
+// Everything worth a second look, newest first: [{t, why: 'back'|'vague'|'dup', other?}]
+export function attention(st) {
+  const out = [], last = {};
+  for (const t of [...st.txns].sort((a, b) => a.date.localeCompare(b.date))) {
+    if (t.type === 'back') { if (!t.spec && !t.credit && !(t.links || []).some((l) => isPurchase(st, st.txns.find((x) => x.id === l.id)))) out.push({ t, why: 'back' }); continue; }
+    if (t.type !== 'n') continue;
+    const key = t.desc + '|' + t.amt + '|' + t.spec, prev = last[key]; last[key] = t;
+    if (VAGUE_RE.test(t.desc)) { if (!t.ok?.includes('vague')) out.push({ t, why: 'vague' }); }
+    else if (prev && Date.parse(t.date) - Date.parse(prev.date) <= 2 * 864e5 && !t.ok?.includes('dup')) out.push({ t, why: 'dup', other: prev });
+  }
+  return out.reverse();
+}
+
+// ---------- files ----------
+export const isState = (b) => !!b && typeof b === 'object' && ['groups', 'specs', 'txns', 'seen'].every((k) => Array.isArray(b[k])) && !!b.settings && !!b.rules && !!b.ask
+  && b.txns.every((t) => t && t.id && /^\d{4}-\d\d-\d\d$/.test(t.date) && Number.isInteger(t.amt) && ['n', 'back', 'inv'].includes(t.type));
+// An update file adds transactions, matches repayments and adds import rules. Applying it twice changes nothing.
+export function applyUpdate(st, u) {
+  const has = new Set(st.txns.map((t) => t.id)), n = { added: 0, matched: 0, rules: 0, skipped: 0 };
+  for (const t of u.add || []) {
+    if (has.has(t.id)) { n.skipped++; continue; }
+    if (!isState({ ...st, txns: [t] }) || (t.spec && !specById(st, t.spec))) throw new Error(`The update has a transaction Ledger cannot read: ${t.desc || t.id}`);
+    st.txns.push(t); has.add(t.id); n.added++;
+  }
+  for (const m of u.match || []) {
+    const b = st.txns.find((t) => t.id === m.back);
+    if (!b || b.type !== 'back' || b.links || !m.links.every((l) => has.has(l.id) && l.amt > 0)) { n.skipped++; continue; }
+    b.links = m.links; b.spec = null; n.matched++;
+  }
+  for (const r of u.bankRules || []) if (!(st.bankRules ||= []).some((x) => x.match === r.match)) { st.bankRules.push(r); n.rules++; }
+  return n;
+}
+
 // ---------- numbers ----------
-// Savings = income - net spending; Discretionary Income = income - necessary; Invested = Schwab out - back.
+// Savings = income - net spending; Left after Necessary (discretionary) = income - necessary; Invested = moved to investments - moved back.
 export function summarize(st, txns) {
   const kindOf = {}; for (const s of st.specs) kindOf[s.id] = st.groups.find((g) => g.id === s.group)?.kind;
   const r = { income: 0, necessary: 0, nonessential: 0, unassigned: 0, invested: 0, bySpec: {}, backBySpec: {} };
@@ -188,7 +268,7 @@ export function groupNights(sorted) {
   const out = [];
   for (const t of sorted) {
     const g = out[out.length - 1];
-    if (g && g.desc === t.desc && g.spec === t.spec && g.type === t.type && t.type !== 'inv' &&
+    if (g && !t.links && !g.items[0].links && g.desc === t.desc && g.spec === t.spec && g.type === t.type && t.type !== 'inv' &&
         Math.abs(Date.parse(g.items[g.items.length - 1].date) - Date.parse(t.date)) <= 864e5) { g.items.push(t); g.amt += t.amt; }
     else out.push({ desc: t.desc, spec: t.spec, type: t.type, amt: t.amt, items: [t] });
   }
