@@ -30,6 +30,7 @@ export function defaultState() {
     rules: {}, // merchantKey -> {desc, spec, type}
     ask: { Uber: [id('Going Out (Drinks)'), id('Travel / Vacation'), id('Transportation')] },
     bankRules: [], // your own import rules: {match, desc, note}, matched against the bank's text
+    bills: {}, // description -> 'bill' | 'sub' | 'no', your answer to "is this a bill?"
     seen: [], // import keys already handled
   };
 }
@@ -217,12 +218,67 @@ export function attention(st) {
     if (VAGUE_RE.test(t.desc)) { if (!t.ok?.includes('vague')) out.push({ t, why: 'vague' }); }
     else if (prev && Date.parse(t.date) - Date.parse(prev.date) <= 2 * 864e5 && !t.ok?.includes('dup')) out.push({ t, why: 'dup', other: prev });
   }
-  return out.reverse();
+  for (const r of repeats(st)) for (const why of r.flags) if (!r.last.ok?.includes(why)) out.push({ t: r.last, why, bill: r });
+  return out.reverse().sort((a, b) => b.t.date.localeCompare(a.t.date));
 }
+
+// ---------- bills, subscriptions and paydays ----------
+const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+const median = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+const EVERY = [['week', 7, 1], ['2 weeks', 14, 2], ['month', 30.4, 5], ['year', 365, 15]]; // name, days, how far off it may be
+// The next time something that repeats is due after a date.
+export function nextDate(date, every) {
+  const [y, m, d] = date.split('-').map(Number);
+  if (every === 'week' || every === '2 weeks') return isoDay(new Date(y, m - 1, d + (every === 'week' ? 7 : 14)));
+  const n = m - 1 + (every === 'year' ? 12 : 1);
+  return isoDay(new Date(y, n, Math.min(d, new Date(y, n + 1, 0).getDate())));
+}
+function rhythm(items) {
+  if (items.length < 3) return null;
+  const gaps = items.slice(1).map((t, i) => daysBetween(items[i].date, t.date)), mid = median(gaps), e = EVERY.find(([, d, off]) => Math.abs(mid - d) <= off);
+  if (!e) return null;
+  const near = gaps.filter((g) => g <= mid * 1.6), hits = near.filter((g) => Math.abs(g - e[1]) <= e[2]).length; // one long pause does not break the rhythm
+  return hits >= 2 && hits / near.length >= 0.7 ? { every: e[0], days: e[1], items } : null;
+}
+// Everything that repeats: [{desc, as: 'bill'|'sub'|'pay'|'ask', every, items, last, amt, next, late, stopped, was?, flags}].
+// Lateness is measured from your newest transaction, so an overdue import does not make every bill look stopped.
+export function repeats(st, now = isoDay()) {
+  const by = {}, out = []; let ref = '';
+  for (const t of [...st.txns].sort((a, b) => a.date.localeCompare(b.date))) {
+    if (t.date <= now) ref = t.date;
+    if (t.type !== 'n' || !t.spec || VAGUE_RE.test(t.desc)) continue;
+    const l = (by[t.desc] ||= []); if (!l.length || daysBetween(l[l.length - 1].date, t.date) > 3) l.push(t); // a split payment counts once
+  }
+  for (const [desc, all] of Object.entries(by)) {
+    const said = st.bills?.[desc]; if (said === 'no') continue;
+    const list = all.slice(-12), mid = median(list.slice(-6).map((t) => t.amt)), like = (f) => (t) => Math.abs(t.amt - mid) <= mid * f;
+    const usual = rhythm(list.filter(like(0.4))), whole = rhythm(list); // the usual amounts alone, so a yearly fee does not hide a monthly bill
+    const r = usual && (usual.items[usual.items.length - 1] === all[all.length - 1] || !whole) ? usual : whole; if (!r) continue;
+    const { items } = r, last = items[items.length - 1], prev = items[items.length - 2], name = specById(st, last.spec)?.name || '';
+    const income = groupOf(st, last.spec)?.kind === 'income';
+    if (income && !/salary|wage|pay/i.test(name)) continue;
+    const as = income ? 'pay' : said || (/subscri/i.test(name) ? 'sub' : /housing|rent|utilit|insur/i.test(name) ? 'bill' : 'ask');
+    const next = nextDate(last.date, r.every), late = daysBetween(next, ref), stopped = late >= 10;
+    if (as === 'ask' && (stopped || items.filter(like(0.15)).length < items.length * 0.6)) continue;
+    const recent = items.slice(-3), fixed = items.length > 3 && items[items.length - 3].amt === prev.amt, up = fixed && last.amt > prev.amt * 1.03 && last.amt - prev.amt >= 50;
+    const fresh = daysBetween(last.date, ref) <= 45, flags = [];
+    if (as === 'bill' || as === 'sub') {
+      if (stopped && late <= 60) flags.push('stopped');
+      if (up && fresh) flags.push('price');
+      if (fresh && items.length > 3 && daysBetween(prev.date, last.date) > r.days * 2 + 10) flags.push('returned');
+    }
+    out.push({ desc, as, every: r.every, items, last, next, late, stopped, flags, was: up ? prev.amt : 0,
+      amt: last.amt === prev.amt || up ? last.amt : Math.round(recent.reduce((a, t) => a + t.amt, 0) / recent.length) });
+  }
+  return out.sort((a, b) => a.next.localeCompare(b.next));
+}
+export const perMonth = (r) => Math.round(r.amt * { week: 52 / 12, '2 weeks': 26 / 12, month: 1, year: 1 / 12 }[r.every]);
 
 // ---------- files ----------
 export const isState = (b) => !!b && typeof b === 'object' && ['groups', 'specs', 'txns', 'seen'].every((k) => Array.isArray(b[k])) && !!b.settings && !!b.rules && !!b.ask
   && b.txns.every((t) => t && t.id && /^\d{4}-\d\d-\d\d$/.test(t.date) && Number.isInteger(t.amt) && ['n', 'back', 'inv'].includes(t.type));
+// m.replace lets an update correct an earlier match.
+export const canMatch = (b, m) => b?.type === 'back' && (!b.links || (!!m.replace && JSON.stringify(b.links) !== JSON.stringify(m.links)));
 // An update file adds transactions, matches repayments and adds import rules. Applying it twice changes nothing.
 export function applyUpdate(st, u) {
   const has = new Set(st.txns.map((t) => t.id)), n = { added: 0, matched: 0, rules: 0, skipped: 0 };
@@ -233,7 +289,7 @@ export function applyUpdate(st, u) {
   }
   for (const m of u.match || []) {
     const b = st.txns.find((t) => t.id === m.back);
-    if (!b || b.type !== 'back' || b.links || !m.links.every((l) => has.has(l.id) && l.amt > 0)) { n.skipped++; continue; }
+    if (!canMatch(b, m) || !m.links.every((l) => has.has(l.id) && l.amt > 0)) { n.skipped++; continue; }
     b.links = m.links; b.spec = null; n.matched++;
   }
   for (const r of u.bankRules || []) if (!(st.bankRules ||= []).some((x) => x.match === r.match)) { st.bankRules.push(r); n.rules++; }
@@ -258,6 +314,14 @@ export function summarize(st, txns) {
   r.savings = r.income - r.spending;
   r.discretionary = r.income - r.necessary;
   return r;
+}
+// Where the period's money came from. Always adds up to the expense groups (net of repayments, never below zero) plus savings.
+export function sources(st, s) {
+  const out = st.specs.filter((x) => groupOf(st, x.id)?.kind === 'income' && s.bySpec[x.id] > 0).map((x) => ({ id: x.id, v: s.bySpec[x.id], spec: true })).sort((a, b) => b.v - a.v);
+  const ahead = st.groups.filter((g) => g.kind !== 'income').reduce((a, g) => a + Math.max(0, -st.specs.reduce((n, x) => n + (x.group === g.id ? s.bySpec[x.id] || 0 : 0), 0)), 0);
+  if (s.unassigned + ahead > 0) out.push({ id: 'back', v: s.unassigned + ahead });
+  if (s.savings < 0) out.push({ id: 'dip', v: -s.savings });
+  return out;
 }
 export const inMonth = (ym) => (t) => t.date.startsWith(ym);
 export const inYear = (y) => (t) => t.date.startsWith(String(y));

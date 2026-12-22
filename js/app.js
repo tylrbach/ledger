@@ -10,6 +10,7 @@ const ui = {
   q: '', fGroup: '', fSpec: '', fMonth: '', limit: 250, open: new Set(), editing: null, adding: false, hint: null,
   drafts: null, skipKeys: [], skipped: 0, flash: '', update: null, copies: null, toast: null,
   match: null, attEdit: null, attLimit: 5, attOpen: localStorage.getItem('ledger.att') !== 'closed', fullSpan: false,
+  view: localStorage.getItem('ledger.view') || 'flow', billOpen: '', billMonth: '',
   trend: 'all', trendSpecs: null, deleting: null, rq: '', rfrom: '', popKey: '', details: false, countKey: '', navOpen: localStorage.getItem('ledger.nav') !== 'closed',
 };
 // Colors for each scheme: [income, necessary, non essential], accent, and a soft wash for the sidebar and top bar.
@@ -25,7 +26,25 @@ const SCHEMES = {
 };
 // The everyday meaning of each number: money in is green, saved is gold, and so on.
 const METRIC = { income: '#2f9e6e', necessary: '#4a78b5', nonessential: '#f1745e', savings: '#d89b1c', discretionary: '#8b597b', invested: '#2f8f9d', spending: '#e06464' };
-const NAV = [['overview', 'Overview'], ['breakdown', 'Breakdown'], ['trends', 'Trends'], ['highlights', 'Highlights'], ['transactions', 'Transactions'], ['import', 'Import'], ['categories', 'Categories'], ['settings', 'Settings']];
+// Every page: id, name, menu group, and the lines of its icon (20 × 20).
+const NAV = [
+  ['overview', 'Overview', 'Look back', '<rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/>'],
+  ['breakdown', 'Breakdown', 'Look back', '<path d="M3 10h3c4 0 4-6 8-6h3M6 10h11M6 10c4 0 4 6 8 6h3"/>'],
+  ['trends', 'Trends', 'Look back', '<path d="M3 14l4.5-5 3.5 3 6-7M13 5h4v4"/>'],
+  ['highlights', 'Highlights', 'Look back', '<path d="M10 3l2.1 4.5 4.9.6-3.6 3.4.9 4.9L10 14l-4.3 2.4.9-4.9L3 8.1l4.9-.6z"/>'],
+  ['bills', 'Bills & Subscriptions', 'Plan', '<rect x="3" y="4.5" width="14" height="12.5" rx="2.5"/><path d="M3 8.5h14M7 3v3M13 3v3M7.5 12.8l1.8 1.7 3.2-3.4"/>'],
+  ['transactions', 'Transactions', 'Manage', '<path d="M7.5 5H17M7.5 10H17M7.5 15H17M3.5 5h.01M3.5 10h.01M3.5 15h.01"/>'],
+  ['import', 'Import', 'Manage', '<path d="M10 3v9M6.5 8.8L10 12.3l3.5-3.5M3.5 13v2A2 2 0 005.500 17h9a2 2 0 002-2v-2"/>'],
+  ['categories', 'Categories', 'Manage', '<path d="M3.5 9.300V4.500a1 1 0 011-1h4.800l7.200 7.200-5.800 5.800zM7 7h.01"/>'],
+  ['settings', 'Settings', 'Manage', '<path d="M3 6h7M14 6h3M3 14h3M10 14h7"/><circle cx="12" cy="6" r="2"/><circle cx="8" cy="14" r="2"/>'],
+].map(([id, name, group, icon]) => ({ id, name, group, icon: `<svg class="ico" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">${icon}</svg>` }));
+const MENU_GROUPS = [...new Set(NAV.map((p) => p.group))];
+// The menu in the order you chose, group by group. off = hidden from the menus (Settings always stays).
+function pages() {
+  const { order = [], hidden = [] } = st.settings.pages || {}, at = (p) => (order.includes(p.id) ? order.indexOf(p.id) : 99);
+  return MENU_GROUPS.flatMap((g) => NAV.filter((p) => p.group === g).sort((a, b) => at(a) - at(b))).map((p) => ({ ...p, off: hidden.includes(p.id) }));
+}
+const menuGroups = (link) => MENU_GROUPS.map((g) => [g, pages().filter((p) => p.group === g && !p.off)]).filter(([, l]) => l.length).map(([g, l]) => `<div class="mg"><h3>${g}</h3>${l.map(link).join('')}</div>`).join('');
 const TYPES = { n: 'Regular', back: 'Repayment', inv: 'Invested' };
 
 // ---------- helpers ----------
@@ -36,7 +55,7 @@ const short = (c) => (Math.abs(c) >= 100000 ? `${c < 0 ? '-' : ''}$${(Math.abs(c
 const monthLabel = (ym, opt = { month: 'long', year: 'numeric' }) => new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1, 15).toLocaleString('en-US', opt);
 const dayLabel = (d) => new Date(d + 'T12:00').toLocaleString('en-US', { month: 'short', day: 'numeric' });
 const shiftMonth = (ym, n) => { const d = new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1 + n, 15); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
-const route = () => location.hash.slice(1) || 'overview';
+const route = () => location.hash.slice(1) || pages().find((p) => !p.off).id;
 const spec = (id) => C.specById(st, id);
 const colorOf = (id) => { const s = spec(id); return s ? C.specColor(st, s) : 'var(--muted)'; };
 const cents = (v) => Math.round(parseFloat(String(v).replace(/[$,]/g, '')) * 100);
@@ -161,7 +180,7 @@ function start() {
   app.addEventListener('focusin', (e) => { const el = e.target.closest('[data-bub]'); if (el) { const r = el.getBoundingClientRect(); moveBubble({ target: el, clientX: r.left + r.width / 2, clientY: r.top }); } });
   app.addEventListener('focusout', () => { const b = $('#bubble'); if (b) b.hidden = true; });
   document.addEventListener('keydown', onKey);
-  M.pointerEffects(app); M.dragRows(app, dropSpec);
+  M.pointerEffects(app); M.dragRows(app, (id, to) => (id.startsWith('page:') ? dropPage(id.slice(5), to) : dropSpec(id, to)));
   app.addEventListener('dragover', (e) => { const d = e.target.closest('.drop'); if (d) { e.preventDefault(); d.classList.add('over'); } });
   app.addEventListener('dragleave', (e) => e.target.closest('.drop')?.classList.remove('over'));
   app.addEventListener('drop', (e) => { if (e.target.closest('.drop')) { e.preventDefault(); readFiles(e.dataTransfer.files); } });
@@ -177,13 +196,13 @@ async function renderStatus() {
 }
 
 // ---------- shell ----------
-const PAGES = { overview, breakdown, trends, highlights, transactions, import: importPage, categories, settings };
+const PAGES = { overview, breakdown, trends, highlights, bills, transactions, import: importPage, categories, settings };
 const PERIOD_PAGES = new Set(['overview', 'breakdown']);
 const box = (name, ch, on) => `<label class="cmpbox"><input type="checkbox" data-ch="${ch}" ${on ? 'checked' : ''}> ${name}</label>`;
 // Controls each page puts either side of the centered title: [left, right].
 const BAR = {
   overview: () => [periodStepper(), periodSeg() + box('Compare', 'compare', ui.compare)],
-  breakdown: () => [periodStepper(), periodSeg() + box('Compare', 'compare', ui.compare) + box('Display details', 'details', ui.details)],
+  breakdown: () => [periodStepper(), periodSeg() + box('Compare', 'compare', ui.compare) + (ui.view === 'blocks' ? box('Display details', 'details', ui.details) : '')],
   trends: () => { const years = [...new Set(C.months(st).map((m) => m.slice(0, 4)))]; return [`<div class="seg">${['all', ...years].map((k) => `<button data-act="trend" data-k="${k}" class="${String(ui.trend) === k ? 'on' : ''}">${k === 'all' ? 'All time' : k}</button>`).join('')}</div>`, '']; },
   transactions: () => ['', '<button class="primary" data-act="add">+ Add transaction</button>'],
 };
@@ -195,17 +214,20 @@ function render() {
   const title = st.settings.name ? `${esc(st.settings.name)}'s Ledger` : 'Ledger';
   bubbles = {}; fl = C.flow(st);
   const need = C.attention(st).length, body = PAGES[r](), [left, right] = BAR[r]?.() || ['', ''];
-  const snap = M.snapshot(app), idx = (p) => NAV.findIndex(([id]) => id === p);
+  const snap = M.snapshot(app), idx = (p) => pages().findIndex((x) => x.id === p);
+  const count = (id) => (id === 'transactions' && need ? `<span class="nav-count" aria-label="${need} need attention">${need}</span>` : '');
+  const link = (p) => `<a href="#${p.id}" data-act="gopage" class="${p.id === r ? 'on' : ''}"${p.id === r ? ' aria-current="page"' : ''}>${p.icon}<span>${esc(p.name)}</span>${count(p.id)}</a>`;
   // Slide direction: later in time or further down the menu comes in from the right.
   const dir = ui.lastRoute && ui.lastRoute !== r ? Math.sign(idx(r) - idx(ui.lastRoute)) : ui.slide;
   ui.lastRoute = r; ui.slide = 0; ui.justOpened = null; ui.restored = null;
   app.innerHTML = `<div class="shell ${ui.navOpen ? '' : 'nav-closed'}"><nav id="nav" ${ui.navOpen ? '' : 'inert'}><div class="brand">${title}</div>
-    ${NAV.map(([id, l]) => `<a href="#${id}" class="${id === r ? 'on' : ''}">${l}${id === 'transactions' && need ? `<span class="nav-count" aria-label="${need} need attention">${need}</span>` : ''}</a>`).join('')}
+    ${menuGroups(link)}
     <dl class="keys small"><dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Step through time</dd><dt><kbd>M</kbd><kbd>Y</kbd></dt><dd>Month or year</dd><dt><kbd>C</kbd></dt><dd>Compare</dd><dt><kbd>D</kbd></dt><dd>Display details</dd><dt><kbd>[</kbd></dt><dd>Hide this menu</dd><dt><kbd>⌘Z</kbd></dt><dd>Undo</dd></dl>
     <div class="status" id="status"></div></nav><main><div id="banner"></div>
     <div class="topbar"><div class="tb-row">
       <div class="tb-side tb-left"><button class="navtoggle magnetic" data-act="nav" aria-expanded="${ui.navOpen}" aria-controls="nav"><span class="burger" aria-hidden="true"><i></i><i></i><i></i></span><span class="nt-label">${ui.navOpen ? 'Hide' : 'Show'} menu</span></button>${left}</div>
-      <select class="pagepick" data-ch="page" aria-label="Page">${NAV.map(([id, l]) => `<option value="${id}"${id === r ? ' selected' : ''}>${l}</option>`).join('')}</select>
+      <button class="pagepick" popovertarget="pages" aria-label="${esc(NAV.find((p) => p.id === r).name)}. Change page"><span>${esc(NAV.find((p) => p.id === r).name)}</span><span class="chev" aria-hidden="true"></span></button>
+      <div popover id="pages" aria-label="Pages">${menuGroups((p) => link(p).replace('<a ', p.id === r ? '<a autofocus ' : '<a '))}</div>
       <div class="tb-side tb-right">${right}</div></div>
       ${ui.compare && PERIOD_PAGES.has(r) ? compareRow() : ''}</div>
     <div class="page-body ${dir > 0 ? 'from-right' : dir < 0 ? 'from-left' : ''}">${body}</div></main></div><div id="bubble" role="tooltip" hidden></div>
@@ -336,28 +358,30 @@ function mosaicParts(s) {
     return { id: g.id, name: g.name, color: g.color, items, v: Math.max(0, st.specs.reduce((a, x) => a + (x.group === g.id ? s.bySpec[x.id] || 0 : 0), 0)) };
   });
   const saved = Math.max(0, s.savings), inv = Math.min(saved, Math.max(0, s.invested));
-  parts.push({ id: 'saved', name: 'Savings', color: METRIC.savings, v: saved,
-    items: [{ id: 'inv', name: 'Invested', color: METRIC.invested, v: inv }, { id: 'kept', name: 'Cash savings', color: METRIC.savings, v: saved - inv }].filter((i) => i.v > 0) });
+  parts.push({ id: 'saved', name: 'Savings', color: METRIC.savings, v: saved, up: true,
+    items: [{ id: 'inv', name: 'Invested', color: METRIC.invested, v: inv, up: true }, { id: 'kept', name: 'Cash savings', color: METRIC.savings, v: saved - inv, up: true }].filter((i) => i.v > 0) });
   return parts.filter((p) => p.v > 0);
 }
 function topDescs(txns, specId, n = 3) {
   const by = {}; for (const t of txns) if (t.spec === specId) by[t.desc] = (by[t.desc] || 0) + (t.type === 'back' ? -t.amt : t.amt);
   return Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, n);
 }
+// What the side panel or bubble says about one group or category.
+function itemTip(it, part, s, txns, label, cParts) {
+  const was = cParts ? cParts[it.id] || 0 : null, d = was === null ? 0 : it.v - was;
+  const list = it.spec ? topDescs(txns, it.id) : it.items ? it.items.slice(0, 4).map((i) => [i.name, i.v]) : [];
+  return `<div class="tip-head"><span class="dot" style="background:${it.color}"></span>${esc(it.name)}</div><div class="tip-big">${money(it.v, true)}</div>
+    <p class="muted small">${label}${s.income > 0 ? ` · ${pct(it.v, s.income)}% of income` : ''}${part && part !== it ? ` · ${pct(it.v, part.v)}% of ${esc(part.name)}` : ''}</p>
+    ${was !== null && Math.round(d) ? `<p class="small"><span class="${(d > 0) === (!!it.up || part?.id === 'saved') ? 'good' : 'bad'}">${d > 0 ? '▲' : '▼'} ${money(Math.abs(d), true)}</span> <span class="muted">vs ${esc(ui.cmpLabel)}</span></p>` : ''}
+    ${list.length ? `<ol class="list-rank small">${list.map(([n, v]) => `<li><span>${esc(n)}</span><span class="num">${money(v, true)}</span></li>`).join('')}</ol>` : ''}
+    ${it.spec ? '<p class="muted small">Click to see these transactions.</p>' : ''}`;
+}
+const partsById = (s) => Object.fromEntries([...mosaicParts(s).flatMap((p) => [[p.id, p.v], ...p.items.map((i) => [i.id, i.v])]), ...C.sources(st, s).map((x) => [x.id, x.v])]);
 function mosaic(s, txns, key, label, cs) {
   const parts = mosaicParts(s), base = Math.max(1, s.income, parts.reduce((a, p) => a + p.v, 0));
-  const cParts = cs ? Object.fromEntries(mosaicParts(cs).flatMap((p) => [[p.id, p.v], ...p.items.map((i) => [i.id, i.v])])) : null;
-  const tipFor = (it, part) => {
-    const was = cParts ? cParts[it.id] || 0 : null, d = was === null ? 0 : it.v - was;
-    const list = it.spec ? topDescs(txns, it.id) : it.items ? it.items.slice(0, 4).map((i) => [i.name, i.v]) : [];
-    return `<div class="tip-head"><span class="dot" style="background:${it.color}"></span>${esc(it.name)}</div><div class="tip-big">${money(it.v, true)}</div>
-      <p class="muted small">${label}${s.income > 0 ? ` · ${pct(it.v, s.income)}% of income` : ''}${part && part !== it ? ` · ${pct(it.v, part.v)}% of ${esc(part.name)}` : ''}</p>
-      ${was !== null && Math.round(d) ? `<p class="small"><span class="${(d > 0) === (part?.id === 'saved') ? 'good' : 'bad'}">${d > 0 ? '▲' : '▼'} ${money(Math.abs(d), true)}</span> <span class="muted">vs ${esc(ui.cmpLabel)}</span></p>` : ''}
-      ${list.length ? `<ol class="list-rank small">${list.map(([n, v]) => `<li><span>${esc(n)}</span><span class="num">${money(v, true)}</span></li>`).join('')}</ol>` : ''}
-      ${it.spec ? '<p class="muted small">Click to see these transactions.</p>' : ''}`;
-  };
+  const cParts = cs ? partsById(cs) : null;
   const block = (it, part) => {
-    const id = key + it.id; tips[id] = tipFor(it, part);
+    const id = key + it.id; tips[id] = itemTip(it, part, s, txns, label, cParts);
     const hex = String(it.color).startsWith('#') ? it.color : '#888888';
     return `<div class="mblock" style="flex-grow:${it.v};background:${it.color};color:${inkOn(hex)}" data-tip="${id}"${it.spec ? ` data-act="drill" data-spec="${it.id}" role="button" tabindex="0"` : ''}>
       <div class="tag"><b>${esc(it.name)}</b><span class="num">${money(it.v, true)}</span><small>${pct(it.v, s.income || base)}%</small></div></div>`;
@@ -376,17 +400,56 @@ function notDrawn(s) {
   if (s.unassigned) neg.push(`<button class="link" data-act="goatt">Unmatched repayments</button> <b class="num good">+${money(s.unassigned, true)}</b>`);
   return neg.length ? `<p class="small hint paidback"><span class="muted">Came back to you:</span> ${neg.join(' · ')}</p>` : '';
 }
+// The flow chart: where money came from → all of it → groups → categories. Ribbon width is the amount.
+function flowChart(s, txns, label, cs) {
+  const W = 1160, X = [165, 380, 645, 880], N = 12, GAP = 12, SLOT = 25; // column positions, bar width, space between bars, least room for a label
+  const parts = mosaicParts(s), cParts = cs ? partsById(cs) : null, OTHER = { back: ['Repayments', '#1f9d6b'], dip: ['From earlier savings', METRIC.savings] };
+  const from = C.sources(st, s).map((x) => ({ ...x, up: true, name: x.spec ? spec(x.id).name : OTHER[x.id][0], color: x.spec ? C.specColor(st, spec(x.id)) : OTHER[x.id][1] }));
+  const total = from.reduce((a, x) => a + x.v, 0), k = 400 / Math.max(1, total), h = (v) => Math.max(1.5, v * k), tip = (it, part) => bub(itemTip(it, part, s, txns, label, cParts));
+  // Stack bars top to bottom, leaving room for each label.
+  const stack = (list, y, slot = SLOT) => { let mid = -99; for (const n of list) { n.h = h(n.v); n.y = Math.max(y, mid + slot - n.h / 2); mid = n.y + n.h / 2; y = n.y + n.h + GAP; } return y; };
+  let y = 20; for (const p of parts) { const list = p.items.length ? p.items : [p]; y = stack(list, y) + 16; const a = list[0], b = list[list.length - 1]; p.gross = list.reduce((n, i) => n + i.h, 0); p.gy = (a.y + b.y + b.h) / 2 - p.gross / 2; }
+  let H = y - 8; const mid = H / 2 - (total * k) / 2;
+  stack(from, 0, 38); const last = from[from.length - 1], shift = Math.max(20, H / 2 - (last.y + last.h) / 2); from.forEach((n) => { n.y += shift; }); H = Math.max(H, last.y + last.h + 20);
+  let defs = '', g = 0;
+  const ribbon = (x0, y0, x1, y1, t, c0, c1) => {
+    const m = (x0 + x1) / 2, id = 'fg' + g++;
+    defs += `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${x0}" x2="${x1}"><stop stop-color="${c0}"/><stop offset="1" stop-color="${c1}"/></linearGradient>`;
+    return `<path class="rib" fill="url(#${id})" d="M${x0} ${y0}C${m} ${y0} ${m} ${y1} ${x1} ${y1}V${y1 + t}C${m} ${y1 + t} ${m} ${y0 + t} ${x0} ${y0 + t}Z"/>`;
+  };
+  const bar = (x, y, t, c) => `<rect x="${x}" y="${y}" width="${N}" height="${t}" rx="${Math.min(3, t / 2)}" fill="${c}"/>`;
+  const change = (it) => { const d = cParts && it.id !== 'all' ? it.v - (cParts[it.id] || 0) : 0; return Math.abs(d) < 100 ? '' : `<tspan dx="8" class="${d > 0 === !!it.up ? 'fgood' : 'fbad'}">${d > 0 ? '▲' : '▼'} ${short(Math.abs(d))}</tspan>`; };
+  const text = (x, y, it, end) => `<text x="${x}" y="${y + 4.5}"${end ? ' text-anchor="end"' : ''}><tspan class="fname">${esc(it.name)}</tspan><tspan dx="7" class="fval">${money(it.v, true)}</tspan>${change(it)}</text>`;
+  const two = (x, y, it, end) => `<text x="${x}" y="${y - 3}"${end ? ' text-anchor="end"' : ''}><tspan class="fname">${esc(it.name)}</tspan><tspan x="${x}" dy="16" class="fval">${money(it.v, true)}</tspan>${change(it)}</text>`;
+  const live = (it) => (it.spec ? ` data-act="drill" data-spec="${it.id}" role="button" tabindex="0" aria-label="${esc(it.name)}, ${money(it.v, true)}. See these transactions"` : '');
+  const hit = (x, w, y, t) => `<rect class="fhit" x="${x}" y="${y + t / 2 - Math.max(t, 20) / 2}" width="${w}" height="${Math.max(t, 20)}"/>`; // thin ribbons are still easy to point at
+  const plain = from.every((x) => x.spec), all = { id: 'all', name: plain ? 'Income' : 'Money used', color: METRIC.income, v: total };
+  let inY = mid, outY = mid, left = '', right = '';
+  for (const n of from) { left += `<g class="branch" data-bub="${tip(n, null)}"${live(n)}>${ribbon(X[0] + N, n.y, X[1], inY, n.h, n.color, all.color)}${bar(X[0], n.y, n.h, n.color)}${two(X[0] - 10, n.y + n.h / 2, n, true)}${hit(0, X[0] + N, n.y, Math.max(n.h, 30))}</g>`; inY += n.v * k; }
+  for (const p of parts) {
+    const t = h(p.v); let gy = p.gy;
+    right += `<g class="branch"><g data-bub="${tip(p, p)}">${ribbon(X[1] + N, outY, X[2], p.gy, t, all.color, p.color)}${bar(X[2], p.gy, p.gross, p.color)}</g>`;
+    for (const i of p.items) { right += `<g class="leaf" data-bub="${tip(i, p)}"${live(i)}>${ribbon(X[2] + N, gy, X[3], i.y, i.h, p.color, i.color)}${bar(X[3], i.y, i.h, i.color)}${text(X[3] + N + 9, i.y + i.h / 2, i)}${hit(X[3], W - X[3], i.y, i.h)}</g>`; gy += i.h; }
+    right += `${two(X[2] - 10, p.gy + p.gross / 2, p, true)}</g>`; outY += p.v * k;
+  }
+  return `<div class="card flow-card"><svg class="flow" viewBox="0 0 ${W} ${Math.ceil(H)}" width="100%" role="group" aria-label="Where ${esc(label)}'s money came from and went"><defs>${defs}</defs>${left}${right}
+    ${bar(X[1], mid, total * k, all.color)}${two(X[1] + N + 10, mid + (total * k) / 2, all)}</svg></div>`.replace('<defs></defs>', '');
+}
 function breakdown() {
   const txns = fl.list.filter(inPeriod()), cur = C.summarize(st, txns), cmp = comparison();
   ui.cmpLabel = cmp.label; tips = {};
   if (!txns.length) return `<div class="page-title"><h1>${esc(periodName())}</h1><p class="lede">Nothing recorded for this ${ui.period}. Pick another one above.</p></div>`;
   const parts = mosaicParts(cur), over = cur.spending - cur.income;
   const key = `${ui.period}${ui.ym}${ui.y}`, pop = ui.popKey !== key; ui.popKey = key;
+  const title = `<div class="page-title"><h1><span data-count="${cur.income}" data-ck="bd-income">${money(cur.income, true)}</span> <span class="h1-sub">came in during ${esc(periodName())}</span></h1>
+      <p class="lede">${over > 0 ? `You spent ${money(over, true)} more than you earned.` : `Here's where it went. ${money(cur.savings, true)} of it stayed with you.`}</p></div>
+    <div class="viewpick"><div class="seg">${[['flow', 'Flow'], ['blocks', 'Blocks']].map(([v, l]) => `<button data-act="view" data-v="${v}" class="${ui.view === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+  if (ui.view === 'flow') return `${title}${flowChart(cur, txns, periodName(), cmp.s)}
+    ${notDrawn(cur)}<p class="muted small hint">Point at anything for details. Click a category to see its transactions.${cmp.s ? ` Arrows compare with ${esc(cmp.label)}.` : ''}</p>`;
   const main = mosaic(cur, txns, 'a', periodName(), cmp.s);
   tips.whole = `<div class="tip-head">${esc(periodName())}</div><div class="tip-big">${money(cur.income, true)}</div><p class="muted small">earned. Point at any part of the picture to see what is inside it.</p>
     <ol class="list-rank small">${parts.map((p) => `<li><span><span class="dot" style="background:${p.color}"></span>${esc(p.name)}</span><span class="num">${money(p.v, true)}</span></li>`).join('')}</ol>`;
-  return `<div class="page-title"><h1><span data-count="${cur.income}" data-ck="bd-income">${money(cur.income, true)}</span> <span class="h1-sub">came in during ${esc(periodName())}</span></h1>
-      <p class="lede">${over > 0 ? `You spent ${money(over, true)} more than you earned.` : `Here's where it went. ${money(cur.savings, true)} of it stayed with you.`}</p></div>
+  return `${title}
     <div class="expanders">${parts.map((p) => `<span class="exp" style="--c:${p.color}"><span class="dot"></span>${esc(p.name)} <b class="num">${money(p.v, true)}</b> <span class="muted">${pct(p.v, cur.income || p.v)}%</span></span>`).join('')}</div>
     ${notDrawn(cur)}<p class="muted small hint">${ui.details ? 'Showing every piece. Untick Display details to fold them back.' : 'Point at a column to see what it is made of.'}</p>
     <div class="bd-grid"><div><div class="mosaic ${pop ? 'pop' : ''}" role="img" aria-label="Where ${esc(periodName())}'s income went">${main}</div>
@@ -544,6 +607,50 @@ function calendar() {
     <div class="cal-key small muted">Less <i class="day l0"></i><i class="day l1"></i><i class="day l2"></i><i class="day l3"></i><i class="day l4"></i><i class="day l5"></i> More</div></div>`;
 }
 
+// ---------- bills & subscriptions ----------
+const CADENCE = { week: 'Weekly', '2 weeks': 'Every 2 weeks', month: 'Monthly', year: 'Yearly' };
+function bills() {
+  const all = C.repeats(st), live = all.filter((r) => !r.stopped), ask = live.filter((r) => r.as === 'ask'), now = today();
+  const yearAgo = C.isoDay(new Date(Date.now() - 365 * 864e5)), gone = all.filter((r) => r.stopped && r.as !== 'pay' && r.last.date > yearAgo).reverse();
+  const quiet = Object.entries(st.bills || {}).filter(([, v]) => v === 'no').map(([d]) => d);
+  // Everything still to come up to a day, following each rhythm.
+  const upcoming = (until) => live.filter((r) => r.as !== 'ask').flatMap((r) => { const out = []; for (let d = r.next; d <= until; d = C.nextDate(d, r.every)) out.push({ r, date: d }); return out; });
+  const soon = upcoming(C.isoDay(new Date(Date.now() + 30 * 864e5))), sum = (pay) => soon.filter((x) => (x.r.as === 'pay') === pay).reduce((a, x) => a + x.r.amt, 0);
+  const when = (r) => (r.stopped ? `Last paid ${dayLabel(r.last.date)}, ${r.last.date.slice(0, 4)}` : r.next < now ? `Expected ${dayLabel(r.next)}, not seen yet` : `Next ${dayLabel(r.next)}`);
+  const btn = (r, as, l, cls = '') => `<button class="${cls}" data-act="billas" data-d="${esc(r.desc)}" data-as="${as}">${l}</button>`;
+  const row = (r) => {
+    const open = ui.billOpen === r.desc, other = r.as === 'sub' ? 'bill' : 'sub', paid = fl.paid[r.last.id];
+    const flag = r.flags.includes('price') ? `<span class="flag">Up from ${money(r.was)}</span>` : r.flags.includes('returned') ? '<span class="flag">Came back</span>' : r.flags.includes('stopped') ? '<span class="flag">Stopped?</span>' : '';
+    return `<div class="bill ${open ? 'open' : ''}" data-flip="bill-${esc(r.desc)}"><button class="bill-row" data-act="billopen" data-d="${esc(r.desc)}" aria-expanded="${open}"><span class="dot" style="background:${colorOf(r.last.spec)}"></span>
+        <span class="bill-name"><b>${esc(r.desc)}</b> ${flag}<br><span class="muted small">${CADENCE[r.every]} · ${when(r)}</span></span><span class="num"><b>${money(r.amt)}</b>${paid ? `<div class="share">your share ${money(r.last.amt - paid)}</div>` : ''}</span><span class="chev" aria-hidden="true"></span></button>
+      ${open ? `<div class="bill-more"><ul class="list-rank small">${[...r.items].reverse().slice(0, 6).map((t) => `<li><span>${dayLabel(t.date)}, ${t.date.slice(0, 4)}</span><span class="num">${money(t.amt)}</span></li>`).join('')}</ul>
+        <div class="bill-do"><button data-act="billsee" data-d="${esc(r.desc)}">See transactions</button>${btn(r, other, `Move to ${other === 'sub' ? 'Subscriptions' : 'Bills'}`, 'link')}${btn(r, 'no', 'Don’t list this', 'link')}</div></div>` : ''}</div>`;
+  };
+  const card = (as, title, none) => { const l = live.filter((r) => r.as === as), m = l.reduce((a, r) => a + C.perMonth(r), 0); return `<div class="card"><div class="card-head"><h2>${title}</h2>${l.length ? `<span class="muted small num">about ${money(m, true)} a month${as === 'sub' ? `, ${money(m * 12, true)} a year` : ''}</span>` : ''}</div>${l.map(row).join('') || `<p class="muted small">${none}</p>`}</div>`; };
+  return `<p class="lede">${soon.length ? `In the next 30 days: about <b class="num">${money(sum(false), true)}</b> of bills and subscriptions${sum(true) ? `, and <b class="num">${money(sum(true), true)}</b> of expected pay` : ''}.` : 'Anything you pay on a regular rhythm shows up here by itself after three payments.'}</p>
+    ${ask.length ? `<div class="card ask-card"><h2>Is this a bill?</h2>${ask.map((r) => `<div class="ask-row"><span><b>${esc(r.desc)}</b> <span class="muted small">about ${money(r.amt)}, ${CADENCE[r.every].toLowerCase()}, ${esc(spec(r.last.spec)?.name)}</span></span><span class="bill-do">${btn(r, 'bill', 'Bill')}${btn(r, 'sub', 'Subscription')}${btn(r, 'no', 'Neither', 'link')}</span></div>`).join('')}</div>` : ''}
+    <div class="bill-grid"><div class="grid">${card('bill', 'Bills', 'No regular bills found yet.')}${card('sub', 'Subscriptions', 'No subscriptions found yet.')}
+      ${gone.length ? `<div class="card"><h2>Stopped in the last year</h2>${gone.map(row).join('')}</div>` : ''}</div>
+      <div>${billCalendar(all.filter((r) => r.as !== 'ask'), upcoming)}${quiet.length ? `<p class="muted small hint mt">Not listed: ${quiet.map((d) => `${esc(d)} <button class="link" data-act="billundo" data-d="${esc(d)}">list again</button>`).join(', ')}</p>` : ''}</div></div>`;
+}
+// One month: filled marks already happened, outlined ones are expected.
+function billCalendar(all, upcoming) {
+  const now = today(); ui.billMonth ||= now.slice(0, 7);
+  const m = ui.billMonth, [y, mo] = m.split('-').map(Number), len = new Date(y, mo, 0).getDate(), day = {};
+  const put = (date, r, amt, done) => { if (date.startsWith(m)) (day[date] ||= []).push({ r, amt, done }); };
+  for (const r of all) for (const t of st.txns) if (t.type === 'n' && t.desc === r.desc && t.date.startsWith(m)) put(t.date, r, t.amt, true);
+  for (const { r, date } of upcoming(`${m}-${len}`)) put(date, r, r.amt, false);
+  let cells = '<i></i>'.repeat(new Date(y, mo - 1, 1).getDay());
+  for (let d = 1; d <= len; d++) {
+    const iso = `${m}-${String(d).padStart(2, '0')}`, l = day[iso] || [];
+    const tip = l.length ? ` tabindex="0" data-bub="${bub(`<div class="bub-head">${dayLabel(iso)}</div>${l.map((x) => `<div class="bub-row"><span>${esc(x.r.desc)}</span><b class="num ${x.r.as === 'pay' ? 'good' : ''}">${x.r.as === 'pay' ? '+' : ''}${money(x.amt)}</b></div><p class="muted small">${x.done ? (x.r.as === 'pay' ? 'Received' : 'Paid') : 'Expected'}</p>`).join('')}`)}" aria-label="${dayLabel(iso)}: ${esc(l.map((x) => `${x.r.desc} ${x.done ? '' : 'expected'}`).join(', '))}"` : '';
+    cells += `<div class="bc-day ${iso === now ? 'today' : ''} ${l.length ? 'has' : ''}"${tip}><span>${d}</span><span class="bc-marks">${l.map((x) => `<i class="${x.r.as} ${x.done ? 'done' : ''}"></i>`).join('')}</span></div>`;
+  }
+  return `<div class="card bill-cal"><div class="card-head"><h2>${monthLabel(m)}</h2><div class="stepper"><button data-act="billmonth" data-n="-1" aria-label="Earlier month">‹</button><button data-act="billmonth" data-n="1" aria-label="Later month">›</button></div></div>
+    <div class="bc-grid">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => `<b>${d}</b>`).join('')}${cells}</div>
+    <div class="legend bc-key"><span><i class="bill done"></i>Bill</span><span><i class="sub done"></i>Subscription</span><span><i class="pay done"></i>Payday</span><span><i class="bill"></i>Expected</span></div></div>`;
+}
+
 // ---------- transactions ----------
 function filtered() {
   const q = ui.q.trim().toLowerCase();
@@ -631,7 +738,14 @@ const iDot = (text) => `<button class="idot" data-bub="${bub(`<p class="small" s
 function attentionCard() {
   const all = attItems(); if (!all.length) return '';
   const why = { back: () => 'Repayment with no purchase', vague: () => 'Only says where it was paid', dup: (x) => `Same as one on ${dayLabel(x.other.date)}. Charged twice?` };
+  Object.assign(why, {
+    stopped: (x) => `Usually every ${x.bill.every}. Expected ${dayLabel(x.bill.next)}, nothing since. Stopped?`,
+    price: (x) => `Went up from ${money(x.bill.was)} to ${money(x.bill.last.amt)}`,
+    returned: () => 'Charged again after a long pause. Did you mean to restart it?',
+  });
+  const bill = (t, w) => `<button data-act="gobill" data-d="${esc(t.desc)}">See it</button><button class="link" data-act="attok" data-id="${t.id}" data-w="${w}">This is fine</button>`;
   const btns = {
+    stopped: bill, price: bill, returned: bill,
     back: (t) => `<button data-act="match" data-id="${t.id}">${ui.match?.id === t.id ? 'Close' : 'Match it'}</button>`,
     vague: (t) => `<button data-act="attedit" data-id="${t.id}">${ui.attEdit === t.id ? 'Close' : 'Name it'}</button><button class="link" data-act="attok" data-id="${t.id}" data-w="vague">This is fine</button>`,
     dup: (t) => `<button data-act="attdel" data-id="${t.id}">Delete this one</button><button class="link" data-act="attok" data-id="${t.id}" data-w="dup">Both are real</button>`,
@@ -639,7 +753,7 @@ function attentionCard() {
   const left = all.length - ui.attLimit;
   return `<section class="card att"><button class="att-head" data-act="att" aria-expanded="${ui.attOpen}"><span class="att-n num">${all.length}</span><span class="att-title">Needs Attention</span><span class="muted small">${ui.attOpen ? 'Hide' : 'Show'}</span><span class="chev" aria-hidden="true"></span></button>
     ${ui.attOpen ? `<div class="att-list">${all.slice(0, ui.attLimit).map((x) => `<div class="att-row" data-flip="att-${x.t.id}"><span class="muted">${dayLabel(x.t.date)}<br><span class="small">${x.t.date.slice(0, 4)}</span></span>
-        <span class="att-what"><b>${esc(x.t.desc)}</b>${x.why === 'dup' ? '' : iDot(whereToLook(x.t))}<br><span class="muted small">${why[x.why](x)}</span></span><span class="num">${amountCell(x.t)}</span><span class="att-do">${btns[x.why](x.t)}</span></div>
+        <span class="att-what"><b>${esc(x.t.desc)}</b>${!['back', 'vague'].includes(x.why) ? '' : iDot(whereToLook(x.t))}<br><span class="muted small">${why[x.why](x)}</span></span><span class="num">${amountCell(x.t)}</span><span class="att-do">${btns[x.why](x.t, x.why)}</span></div>
       ${ui.match?.id === x.t.id ? matchPanel() : ''}${ui.attEdit === x.t.id ? `<div class="att-form">${txForm(x.t)}</div>` : ''}`).join('')}</div>
       ${left > 0 ? `<button class="link att-more" data-act="attmore">Show older (${left}) <span class="chev" aria-hidden="true"></span></button>` : ''}` : ''}</section>`;
 }
@@ -697,7 +811,7 @@ function importPage() {
 // A Ledger update file: transactions and matches prepared outside the app, shown before anything changes.
 function updateReview() {
   const u = ui.update, has = new Set(st.txns.map((t) => t.id)), name = (id) => { const t = st.txns.find((x) => x.id === id) || u.add?.find((x) => x.id === id); return t ? `${esc(t.desc)}, ${dayLabel(t.date)}` : 'missing'; };
-  const add = (u.add || []).filter((t) => !has.has(t.id)), match = (u.match || []).filter((m) => { const b = st.txns.find((t) => t.id === m.back); return b && !b.links; });
+  const add = (u.add || []).filter((t) => !has.has(t.id)), match = (u.match || []).filter((m) => { const b = st.txns.find((t) => t.id === m.back); return C.canMatch(b, m); });
   return `<div class="head"><h1 class="h-mid">Review this update</h1><span class="grow"></span><button data-act="updcancel">Cancel</button><button class="primary" data-act="updgo">Apply update</button></div>
     <p class="muted">${esc(u.note || '')} You can undo it afterwards.</p><div class="grid g2">
     <div class="card"><h2>${add.length} new transactions</h2><ul class="list-rank">${add.map((t) => `<li><span>${dayLabel(t.date)}, ${t.date.slice(0, 4)} · ${esc(t.desc)} <span class="muted small">${t.type === 'inv' ? 'Invested' : esc(spec(t.spec)?.name)}</span></span><span class="num">${money(t.amt)}</span></li>`).join('') || '<li class="muted">None, or already added.</li>'}</ul></div>
@@ -758,6 +872,8 @@ function saveImport() {
   commit(`Imported ${n} transactions`);
 }
 
+const grip = (name) => `<button class="grip" data-grip aria-label="Drag to reorder ${esc(name)}" title="Drag to reorder"><svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><g fill="currentColor"><circle cx="2" cy="3" r="1.4"/><circle cx="8" cy="3" r="1.4"/><circle cx="2" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="2" cy="13" r="1.4"/><circle cx="8" cy="13" r="1.4"/></g></svg></button>`;
+
 // ---------- categories ----------
 function categories() {
   const count = {}; for (const t of st.txns) count[t.spec] = (count[t.spec] || 0) + 1;
@@ -768,7 +884,7 @@ function categories() {
         <input type="text" value="${esc(g.name)}" data-ch="gname" data-g="${g.id}" style="font-weight:600;width:240px"><span class="muted small">counts as ${kinds[g.kind]}</span>
         ${ss.length ? '' : `<button class="link danger" data-act="gdel" data-g="${g.id}">Remove group</button>`}</div>
       ${ss.map((s, i) => `<div class="cat-row ${s.archived ? 'archived' : ''}" data-row="${s.id}" data-flip="cat-${s.id}">
-        <button class="grip" data-grip aria-label="Drag to reorder ${esc(s.name)}" title="Drag to reorder"><svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><g fill="currentColor"><circle cx="2" cy="3" r="1.4"/><circle cx="8" cy="3" r="1.4"/><circle cx="2" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="2" cy="13" r="1.4"/><circle cx="8" cy="13" r="1.4"/></g></svg></button>
+        ${grip(s.name)}
         <input type="color" value="${C.specColor(st, s)}" data-ch="scolor" data-s="${s.id}" aria-label="Color for ${esc(s.name)}">
         <input type="text" value="${esc(s.name)}" data-ch="sname" data-s="${s.id}">
         <span class="muted small">${count[s.id] || 0} txns</span>
@@ -813,6 +929,9 @@ function settings() {
       <p class="muted small">On a new computer: open Ledger, choose the same iCloud folder, and everything comes back.</p>
       <div class="toolbar"><button data-act="backupnow">Back up now</button><button data-act="folder">Change folder</button><button class="danger" data-act="restore">Restore a backup…</button></div>
       ${ui.copies ? `<ul class="list-rank">${ui.copies.map((c) => `<li><span>${new Date(c.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} <span class="muted small">${c.n === null ? 'damaged, cannot be used' : `${c.n.toLocaleString()} transactions${c.name === 'ledger-backup.json' ? ', latest' : ''}`}</span></span>${c.n === null ? '' : `<button class="link" data-act="restorego" data-f="${esc(c.name)}">Use this one</button>`}</li>`).join('') || '<li class="muted">No backups in that folder yet.</li>'}</ul>` : ''}</div>
+    <div class="card"><h2>Menu</h2><p class="muted small">Drag to reorder within a group. Untick a page to hide it from both menus.</p>
+      ${MENU_GROUPS.map((g) => `<h3 class="menu-h">${g}</h3><div>${pages().filter((p) => p.group === g).map((p, i, l) => `<div class="page-row" data-row="page:${p.id}" data-flip="pg-${p.id}">${grip(p.name)}${p.icon}<label><input type="checkbox" data-ch="pshow" data-p="${p.id}" ${p.off ? '' : 'checked'} ${p.id === 'settings' ? 'disabled' : ''}> ${esc(p.name)}</label>
+        <span><button class="link" data-act="pmove" data-p="${p.id}" data-n="-1" ${i ? '' : 'disabled'} aria-label="Move ${esc(p.name)} up">↑</button> <button class="link" data-act="pmove" data-p="${p.id}" data-n="1" ${i < l.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(p.name)} down">↓</button></span></div>`).join('')}</div>`).join('')}</div>
     <div class="card"><h2>Colors</h2><div class="swatches">${Object.entries(SCHEMES).map(([k, s]) => `<button class="swatch ${k === st.settings.scheme ? 'on' : ''}" data-act="scheme" data-k="${k}">${[s.wash, ...s.colors, s.accent].map((c) => `<span style="background:${c}"></span>`).join('')} ${s.name}</button>`).join('')}</div>
       <p class="muted small">Light or dark follows your Mac. Change any single color on the Categories page.</p></div>
   </div>`;
@@ -850,6 +969,15 @@ const acts = {
     Promise.all(rows.map((r) => r.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(-24px)' }], { duration: 220, easing: 'ease-in', fill: 'forwards' }).finished)).then(done);
   },
   undo,
+  gopage: () => $('#pages').hidePopover(),
+  view: (el) => { ui.view = el.dataset.v; localStorage.setItem('ledger.view', ui.view); render(); },
+  billopen: (el) => { ui.billOpen = ui.billOpen === el.dataset.d ? '' : el.dataset.d; render(); },
+  billas: (el) => { const d = el.dataset.d, as = el.dataset.as; (st.bills ||= {})[d] = as; ui.billOpen = ''; commit(as === 'no' ? `“${d}” won’t be listed here` : `Moved “${d}” to ${as === 'sub' ? 'Subscriptions' : 'Bills'}`); },
+  billundo: (el) => { delete st.bills[el.dataset.d]; commit(`Listing “${el.dataset.d}” again`); },
+  billmonth: (el) => { ui.billMonth = shiftMonth(ui.billMonth, +el.dataset.n); render(); },
+  billsee: (el) => { Object.assign(ui, { q: el.dataset.d, fSpec: '', fGroup: '', fMonth: '' }); location.hash = 'transactions'; },
+  gobill: (el) => { ui.billOpen = el.dataset.d; location.hash = 'bills'; },
+  pmove: (el) => { const p = NAV.find((x) => x.id === el.dataset.p); dropPage(p.id, pages().filter((x) => x.group === p.group).findIndex((x) => x.id === p.id) + +el.dataset.n); },
   att: () => { ui.attOpen = !ui.attOpen; localStorage.setItem('ledger.att', ui.attOpen ? 'open' : 'closed'); render(); },
   attmore: () => { ui.attLimit += 10; render(); },
   attok: (el) => { const t = st.txns.find((x) => x.id === el.dataset.id); t.ok = [...(t.ok || []), el.dataset.w]; commit('Marked as fine'); },
@@ -913,6 +1041,7 @@ const acts = {
     const n = st.txns.filter((t) => t.desc === from).length; if (!n) return alert(`No transactions are described as “${from}”.`);
     for (const t of st.txns) if (t.desc === from) t.desc = to;
     for (const r of Object.values(st.rules)) if (r.desc === from) r.desc = to;
+    if (st.bills?.[from]) { st.bills[to] = st.bills[from]; delete st.bills[from]; }
     if (st.ask[from]) { st.ask[to] = st.ask[from]; delete st.ask[from]; }
     commit(`Renamed ${n} “${from}” to “${to}”`);
   },
@@ -940,11 +1069,11 @@ const acts = {
   },
 };
 const changes = {
-  page: (el) => { location.hash = el.value; },
   pickperiod: (el) => { const cur = ui.period === 'month' ? ui.ym : String(ui.y); ui.slide = Math.sign(el.value.localeCompare(cur)); if (ui.period === 'month') ui.ym = el.value; else ui.y = +el.value; render(); },
   compare: (el) => { ui.compare = el.checked; render(); },
   cmpto: (el) => { ui.cmpTo = el.value; render(); },
   details: (el) => { ui.details = el.checked; render(); },
+  pshow: (el) => { const { order = [], hidden = [] } = st.settings.pages || {}; st.settings.pages = { order, hidden: el.checked ? hidden.filter((x) => x !== el.dataset.p) : [...hidden, el.dataset.p] }; commit(); },
   fullSpan: (el) => { ui.fullSpan = el.checked; render(); },
   mpick: (el) => {
     const id = el.dataset.p, picks = ui.match.picks;
@@ -1008,6 +1137,11 @@ function dropSpec(id, to) {
   const sibs = st.specs.filter((x) => x.group === s.group && x !== s); sibs.splice(to, 0, s);
   st.specs = st.specs.filter((x) => x.group !== s.group).concat(sibs); commit();
 }
+// A dragged page lands at position `to` within its menu group.
+function dropPage(id, to) {
+  const all = pages().map((p) => p.id), group = NAV.find((p) => p.id === id).group, sibs = pages().filter((p) => p.group === group && p.id !== id).map((p) => p.id);
+  sibs.splice(to, 0, id); st.settings.pages = { hidden: [], ...st.settings.pages, order: [...all.filter((x) => !sibs.includes(x)), ...sibs] }; commit();
+}
 // One floating bubble follows the mouse over anything with data-bub.
 function moveBubble(e) {
   const b = $('#bubble'); if (!b) return;
@@ -1021,14 +1155,19 @@ function moveBubble(e) {
 }
 // Shortcuts, skipped while typing.
 function onKey(e) {
-  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[role=button][data-act]')) { e.preventDefault(); e.target.click(); return; }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[role=button][data-act]')) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); return; } // SVG shapes have no click()
+  const menu = e.target.closest?.('#pages');
+  if (menu && e.key.startsWith('Arrow')) { // arrows walk through the page menu
+    const l = [...menu.querySelectorAll('a')], n = /Down|Right/.test(e.key) ? 1 : -1; e.preventDefault(); l[(l.indexOf(e.target) + n + l.length) % l.length].focus(); return;
+  }
+  if (e.key === 'ArrowDown' && e.target.matches?.('.pagepick')) { e.preventDefault(); $('#pages').showPopover({ source: e.target }); return; }
   if (e.metaKey && !e.shiftKey && e.key === 'z' && !e.target.closest?.('input, textarea')) { e.preventDefault(); undo(); return; }
   if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.('input, select, textarea, [role=button]')) return;
   const r = route(), period = PERIOD_PAGES.has(r);
   const k = e.key.toLowerCase(), act = {
     arrowleft: () => period && acts.step({ dataset: { n: -1 } }), arrowright: () => period && acts.step({ dataset: { n: 1 } }),
     m: () => period && acts.period({ dataset: { p: 'month' } }), y: () => period && acts.period({ dataset: { p: 'year' } }),
-    c: () => period && (ui.compare = !ui.compare, render()), d: () => r === 'breakdown' && (ui.details = !ui.details, render()),
+    c: () => period && (ui.compare = !ui.compare, render()), d: () => r === 'breakdown' && ui.view === 'blocks' && (ui.details = !ui.details, render()),
     '[': () => acts.nav(),
   }[k];
   if (act) { e.preventDefault(); act(); }
