@@ -31,6 +31,7 @@ export function defaultState() {
     ask: { Uber: [id('Going Out (Drinks)'), id('Travel / Vacation'), id('Transportation')] },
     bankRules: [], // your own import rules: {match, desc, note}, matched against the bank's text
     bills: {}, // description -> 'bill' | 'sub' | 'no', your answer to "is this a bill?"
+    score: {}, // credit scores you typed: date -> number
     accounts: [], // {id, name, kind: 'cash'|'invest'|'card', points {date: cents}, basis {date: cents}, moves {date: cents put in}}; card points are what you owe
     places: {}, // where imports came from -> date of the last one
     formats: {}, // header line -> how to read that file
@@ -123,7 +124,11 @@ export function readCsv(text, fileName, formats = {}) {
       for (const [d, v] of newest ? list.reverse() : list) points[d] = v;
       const last4 = all[1][h.indexOf('Account Number')]?.slice(-4) || '';
       out.balances = { id: 'cap-' + last4, name: 'Checking', points };
-    } else if (rows.length) out.card = true;
+    } else if (rows.length) { // what each posting day added to the card's balance
+      const col = (n) => h.indexOf(n), change = {}, body = all.slice(1).filter((r) => r[col('Posted Date')]), nos = [...new Set(body.map((r) => r[col('Card No.')]))];
+      for (const r of body) { const d = r[col('Posted Date')].trim(); change[d] = (change[d] || 0) + (toCents(r[col('Debit')] || '0') || 0) - (toCents(r[col('Credit')] || '0') || 0); }
+      out.card = { nos, change };
+    }
     return out;
   }
   const at = all.findIndex((r) => r.filter((x) => /date|amount|description|debit|credit|payee|memo/i.test(x)).length >= 2), start = Math.max(0, at), head = all[start].map((x) => x.trim()), sig = head.join('|'), f = formats[sig];
@@ -344,17 +349,32 @@ export function applyUpdate(st, u) {
     if (!canMatch(b, m) || !m.links.every((l) => has.has(l.id) && l.amt > 0)) { n.skipped++; continue; }
     b.links = m.links; b.spec = null; n.matched++;
   }
-  for (const a of u.accounts || []) { const t = account(st, a.id, a.name, a.kind); for (const k of ['points', 'basis', 'moves']) t[k] = { ...a[k], ...t[k] }; if (a.until) t.until = a.until; n.accounts = (n.accounts || 0) + 1; }
+  for (const a of u.accounts || []) { const t = account(st, a.id, a.name, a.kind); for (const k of ['points', 'basis', 'moves']) t[k] = { ...a[k], ...t[k] }; if (a.until) t.until = a.until; if (a.typed) Object.assign(t, { kind: a.kind, typed: a.typed, no: a.no }); n.accounts = (n.accounts || 0) + 1; }
   for (const id of u.quiet || []) { const s = specById(st, id); if (s) s.quiet = true; }
+  if (u.score) st.score = { ...u.score, ...st.score };
   for (const [k, d] of Object.entries(u.places || {})) if (((st.places ||= {})[k] || '') < d) st.places[k] = d;
   for (const r of u.bankRules || []) if (!(st.bankRules ||= []).some((x) => x.match === r.match)) { st.bankRules.push(r); n.rules++; }
   return n;
 }
 
 // ---------- net worth ----------
+// Card files carry no balance. From one balance you typed, their postings give the exact balance on every other day they cover.
+export function rollCard(a, { nos, change }) {
+  const days = Object.keys(change).sort(), first = days[0]; if (!first || (a.no && !nos.includes(a.no))) return false; // another card's file
+  const from = a.typed >= first ? a.typed : Object.keys(a.points).filter((d) => d >= first).sort()[0]; if (!from) return false; // a gap between the balance and the file
+  const base = a.points[from]; a.no = nos[0];
+  let v = base; for (const d of days) if (d > from) a.points[d] = v += change[d];
+  v = base - (change[from] || 0); for (const d of days.filter((x) => x < from).reverse()) { a.points[d] = v; v -= change[d]; }
+  return true;
+}
+// A balance you typed yourself.
+export function setPoint(a, day, v) { a.points[day] = v; if (a.kind === 'card' && !(a.typed > day)) a.typed = day; }
+// Credit scores: the usual FICO bands.
+export const SCORES = [[300, 'Poor'], [580, 'Fair'], [670, 'Good'], [740, 'Very good'], [800, 'Exceptional']];
+export const scoreBand = (n) => SCORES.filter(([from]) => n >= from).pop()[1];
 export function account(st, id, name, kind) {
   let a = (st.accounts ||= []).find((x) => x.id === id);
-  if (!a && id.startsWith('cap-')) { a = st.accounts.find((x) => x.id === 'cap'); if (a) a.id = id; } // a checking balance you typed becomes the imported account
+  const typed = { 'cap-': 'cap', 'sch-': 'invest' }[id.slice(0, 4)]; if (!a && typed) { a = st.accounts.find((x) => x.id === typed); if (a) Object.assign(a, { id, name }); } // a balance you typed becomes the imported account
   if (!a) st.accounts.push((a = { id, name, kind, points: {}, basis: {}, moves: {} }));
   return a;
 }

@@ -28,6 +28,7 @@ const SCHEMES = {
   olive: { name: 'Olive Grove', colors: ['#5f9d4e', '#2f4f3a', '#b5792d'], more: ['#d4b02f', '#5f939e', '#8a6f4e'], accent: '#4c7a3f', wash: '#ebf3e1', side: '#2f4f3a' },
   lavender: { name: 'Lavender Haze', colors: ['#6f8fd8', '#4b3b7a', '#b57bc4'], more: ['#d9a441', '#3f9d92', '#7d6bb0'], accent: '#7257b5', wash: '#f0ebfa', side: '#4b3b7a' },
   cherry: { name: 'Cherry Blossom', colors: ['#6f9f58', '#7a1f3d', '#e0708f'], more: ['#dfa528', '#4f86a3', '#a8577f'], accent: '#b83a62', wash: '#fdeaf0', side: '#7a1f3d' },
+  aurora: { name: 'Northern Lights', colors: ['#35b58a', '#0b7285', '#8f6bd1'], more: ['#d8b13a', '#3f86d0', '#c2679b'], accent: '#0f7a72', wash: '#e2f4ef', side: '#0f4244' },
 };
 // Font choices: [name, text font, heading and big-number font].
 const FONTS = {
@@ -698,24 +699,40 @@ function lines(rows, series) {
   const hit = rows.map((r, i) => `<rect class="hit" x="${x(i) - step / 2}" y="0" width="${step}" height="${H - B}" data-bub="${bub(`<div class="bub-head">${r.label}</div>${series.map((x) => `<div class="bub-row"><span><span class="dot" style="background:${x.color}"></span>${x.label}</span><b class="num">${r[x.k] === null ? 'not known' : money(r[x.k], true)}</b></div>`).join('')}`)}"/>`).join('');
   return `<div class="legend">${series.map((x) => `<span><span class="dot" style="${x.dash ? `border:2px dotted ${x.color}` : `background:${x.color}`}"></span>${x.label}</span>`).join('')}</div><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${series.map((x) => x.label).join(', ')} by month">${hit}${g}</svg>`;
 }
+const kindIcon = (d) => `<svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const KIND_ICON = { cash: kindIcon('<path d="M3 8l7-4 7 4zM5 8v6M10 8v6M15 8v6M3 16h14"/>'), invest: kindIcon('<path d="M3 14l4-4 3 3 7-7M13 6h4v4"/>'), card: kindIcon('<rect x="2.500" y="4.500" width="15" height="11" rx="2"/><path d="M2.500 8.500h15M5.500 12.500h3"/>') };
 const KINDS = { cash: 'Cash', invest: 'Investments', card: 'Owed' };
 function networth() {
   const all = st.accounts || [], now = today(), known = all.filter((a) => C.valueAt(a.points, now)), total = C.worthAt(all, now), put = C.putIn(st, now), of = (k) => all.filter((a) => a.kind === k);
-  const has = (p) => known.some((a) => (p === 'card' ? a.kind === 'card' : a.id.startsWith(p)));
-  const fill = [['cap', 'cap', 'Checking', 'cash', 'What is in it today'], ['card', 'cap', 'Credit card', 'card', 'What you owe today'], ['onepay', 'one', 'OnePay', 'cash', 'What is in it today']].filter(([id]) => !has(id))
-    .map(([id, k, name, kind, sub]) => `<div class="fill-row">${mark(PLACES[k])}<span><b>${name}</b><br><span class="muted small">${sub}</span></span>${typeBalance([id, name, kind])}</div>`);
-  if (!has('sch-')) fill.splice(1, 0, `<div class="fill-row">${mark(PLACES.sch)}<span><b>Investments</b><br><span class="muted small">Comes from your Schwab positions file, one for each account</span></span><button data-act="goguide" data-k="sch">Show me how</button></div>`);
-  const form = `<details class="card mt"><summary><h2>Add something else</h2></summary><p class="muted small">A savings account, a retirement plan at work, an HSA, cash at home.</p>
+  const has = (f) => known.some(f), used = st.places || {}, row = (k, icon, name, sub, act) => `<div class="fill-row">${used[k] ? mark(PLACES[k]) : `<span class="mark" aria-hidden="true">${KIND_ICON[icon]}</span>`}<span><b>${name}</b><br><span class="muted small">${sub}</span></span>${act}</div>`;
+  const fill = [
+    !has((a) => a.kind === 'cash') && row('cap', 'cash', 'Checking', 'What is in it today', typeBalance(['cap', 'Checking', 'cash'])),
+    !has((a) => a.kind === 'invest') && row('sch', 'invest', 'Investments', used.sch ? 'Comes from your Schwab positions file, one for each account' : 'What they are worth today, all together', used.sch ? '<button data-act="goguide" data-k="sch">Show me how</button>' : typeBalance(['invest', 'Investments', 'invest'])),
+    !has((a) => a.kind === 'card' && a.id !== 'onepay') && row('cap', 'card', 'Credit card', used.cap ? 'What you owe today. Type it once, then your card files keep it current' : 'What you owe today', typeBalance(['card', 'Credit card', 'card'])),
+    used.one && !has((a) => a.id === 'onepay') && row('one', 'card', 'OnePay card', 'What you owe today, pending purchases included', typeBalance(['onepay', 'OnePay card', 'card'])),
+  ].filter(Boolean);
+  const old = known.map((a) => ({ a, d: C.valueAt(a.points, now).date })).sort((x, z) => x.d.localeCompare(z.d))[0];
+  const sum = `<div class="card nw-sum">${Object.entries(KINDS).map(([k, l], i) => { const v = C.worthAt(of(k), now); return `${i ? `<span class="op" aria-label="${k === 'card' ? 'minus' : 'plus'}">${k === 'card' ? '−' : '+'}</span>` : ''}<div><span class="muted small">${l}</span><b class="num">${v === null ? '–' : money(Math.abs(v), true)}</b></div>`; }).join('')}<span class="op" aria-label="equals">=</span><div><span class="muted small">Net worth</span><b class="num">${signed(total)}</b></div></div>`;
+  const score = `<div class="card"><h2>Credit score</h2>${scoreBody()}<div class="toolbar score-form"><input id="sc-v" inputmode="numeric" placeholder="300 to 850" aria-label="Credit score" style="width:112px"><input id="sc-d" type="date" value="${now}" max="${now}" aria-label="Date of the score"><button data-act="scoreadd">Save score</button></div><p class="muted small">Your bank or card app usually shows it for free. It is kept next to your net worth, never added to it.</p></div>`;
+  const form = `<details class="card mt"><summary><h2>Add something else</h2></summary><p class="muted small">A savings account, a retirement plan at work, another card, a loan.</p>
     <div class="toolbar"><input id="na-name" placeholder="Name, e.g. Savings" aria-label="Account name"><select id="na-kind" aria-label="Kind">${Object.entries({ cash: 'Cash', invest: 'Investments', card: 'Card or money you owe' }).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><input id="na-v" inputmode="decimal" placeholder="Value today" aria-label="Value today" style="width:130px"><button class="primary" data-act="acctadd">Add</button></div></details>`;
   const first = [...all.flatMap((a) => [...Object.keys(a.points), ...Object.keys(a.moves || {})]), ...st.txns.filter((t) => t.type === 'inv').map((t) => t.date)].sort()[0]?.slice(0, 7), rows = [];
   if (first) for (let m = first; m <= now.slice(0, 7); m = shiftMonth(m, 1)) { const day = m === now.slice(0, 7) ? now : m + '-31'; rows.push({ label: monthLabel(m), tick: monthLabel(m, m.endsWith('-01') || m === first ? { month: 'short', year: '2-digit' } : { month: 'short' }), cash: C.worthAt(of('cash'), day), invest: C.worthAt(of('invest'), day), put: C.putIn(st, day) || null, total: C.worthAt(all, day) }); }
   const series = [{ k: 'total', label: 'Net worth', color: 'var(--ink)' }, { k: 'invest', label: 'Investments are worth', color: METRIC.invested }, { k: 'put', label: 'Put into investments', color: METRIC.invested, dash: true }, { k: 'cash', label: 'Cash', color: METRIC.savings }].filter((x) => rows.some((r) => r[x.k] !== null) && (x.k !== 'total' || known.length > 1));
-  const title = known.length ? `<h1><span data-count="${total}" data-ck="networth">${money(total, true)}</span> <span class="h1-sub">${fill.length ? 'counted so far' : 'is what you have'}</span></h1><p class="lede">Real balances only, never an estimate.${of('card').length ? '' : ' What you owe on a card is not counted yet.'}</p>`
+  const title = known.length ? `<h1><span data-count="${total}" data-ck="networth">${money(total, true)}</span> <span class="h1-sub">${fill.length ? 'counted so far' : 'is your net worth'}</span></h1><p class="lede">What you have, minus what you owe.${old.d < C.addDays(now, -14) ? ` ${esc(old.a.name)} was last updated ${dayLabel(old.d)}, so refresh it for a true total.` : ''}${of('card').length ? '' : ' What you owe on a card is not counted yet.'}</p>`
     : put > 0 ? `<h1><span data-count="${put}" data-ck="networth">${money(put, true)}</span> <span class="h1-sub">put into investments so far</span></h1><p class="lede">That much Ledger knows from your transactions. Fill in today’s balances below and this becomes your net worth.</p>` : '<h1>What you have, minus what you owe</h1><p class="lede">Fill in today’s balances to start. Ledger keeps every one, so the line grows over time.</p>';
-  return `<div class="page-title">${title}</div>
-    ${series.length ? `<div class="card"><h2>Over time</h2>${lines(rows, series)}<p class="muted small">Each line starts where your real numbers start.${put ? ' The dashed line is money you moved in, not what it was worth.' : ''}</p></div>` : ''}
+  return `<div class="page-title">${title}</div>${known.length ? sum : ''}
+    ${series.length ? `<div class="card ${known.length ? 'mt' : ''}"><h2>Over time</h2>${lines(rows, series)}<p class="muted small">Each line starts where your real numbers start.${put ? ' The dashed line is money you moved in, not what it was worth. It is not part of your net worth, and transfers older than your broker’s list may be missing.' : ''}</p></div>` : ''}
     ${fill.length ? `<div class="card mt"><h2>${known.length ? 'Still missing' : 'Fill in today’s balances'}</h2>${fill.join('')}</div>` : ''}
-    ${known.length ? `<div class="grid g2 mt">${Object.entries(KINDS).filter(([k]) => of(k).length).map(([k, l]) => `<div class="card"><div class="card-head"><h2>${l}</h2><span class="muted num">${money(Math.abs(C.worthAt(of(k), now) || 0), true)}</span></div>${of(k).map(acctRow).join('')}</div>`).join('')}</div>` : ''}${form}`;
+    <div class="grid g2 mt">${Object.entries(KINDS).filter(([k]) => of(k).length).map(([k, l]) => `<div class="card"><div class="card-head"><h2>${l}</h2><span class="muted num">${money(Math.abs(C.worthAt(of(k), now) || 0), true)}</span></div>${of(k).map(acctRow).join('')}</div>`).join('')}${score}</div>
+    ${form}`;
+}
+// The latest score on the 300 to 850 scale, with its history as a small line.
+function scoreBody() {
+  const days = Object.keys(st.score || {}).sort(), d = days[days.length - 1]; if (!d) return none('No score saved yet.');
+  const n = st.score[d], was = days.length > 1 ? n - st.score[days[days.length - 2]] : 0, at = (v) => ((v - 300) / 550) * 100, stop = [...C.SCORES.map(([v]) => v), 850], band = C.scoreBand(n);
+  return `<div class="bigline num">${n} <span class="muted small">${band}</span></div><p class="muted small">as of ${dayLabel(d)}, ${d.slice(0, 4)}${was ? `, ${was > 0 ? 'up' : 'down'} ${Math.abs(was)} since ${dayLabel(days[days.length - 2])}` : ''}</p>
+    <div class="score" role="img" aria-label="${n} on a scale from 300 to 850, ${band}">${C.SCORES.map(([v, l], i) => `<i class="${l === band ? 'on' : ''}" style="width:${at(stop[i + 1]) - at(v)}%"><span>${v}</span></i>`).join('')}<b style="left:${at(n)}%"></b></div>`;
 }
 function acctRow(a) {
   const p = C.valueAt(a.points, today()), open = ui.acct === a.id, basis = p && a.basis?.[p.date], gain = basis ? p.v - basis : 0, before = p && C.valueAt(a.points, C.isoDay(new Date(Date.parse(p.date) - 29 * 864e5))), d = before ? p.v - before.v : 0;
@@ -829,6 +846,7 @@ const WIDGETS = {
     return `<div class="bigline num">${signed(a.savings)}</div><p class="muted small">${a.savings < 0 ? 'You spent more than came in this month.' : 'kept so far this month'}</p>${goal ? meter(a.savings / goal, METRIC.savings) + `<p class="muted small">of your ${money(goal, true)} goal</p>` : ''}<div class="fc-sum num"><div><span>Last month</span>${signed(b.savings)}</div><div><span>${m.slice(0, 4)} so far</span>${signed(y.savings)}</div></div>`; }],
   networth: ['Net worth', 'networth', () => { const v = C.worthAt(st.accounts || [], today()), put = C.putIn(st, today()); if (v === null) return `<div class="bigline num">${money(put, true)}</div><p class="muted small">put into investments so far</p><p class="muted small w-foot">Add today’s balances to see your net worth.</p>`;
     const by = Object.entries(KINDS).map(([k, l]) => [l, C.worthAt(st.accounts.filter((a) => a.kind === k), today())]).filter(([, x]) => x !== null); return `<div class="bigline num">${money(v, true)}</div><p class="muted small">from real balances</p><div class="fc-sum num">${by.map(([l, x]) => `<div><span>${l}</span><span>${money(Math.abs(x), true)}</span></div>`).join('')}</div>`; }],
+  score: ['Credit score', 'networth', () => scoreBody()],
   goal: ['Savings goals', 'goals', (half) => (st.goals?.length ? st.goals.slice(0, half ? 2 : 3).map((g) => { const r = C.goalStatus(st, g, today()); return `<div class="w-row"><div class="bub-row"><span>${esc(g.name)}</span>${state(r.state)}</div>${meter(r.frac, METRIC.savings)}<span class="muted small num">${money(r.now, true)} of ${money(g.target, true)}</span></div>`; }).join('') : none('No savings goals yet.', '<p><a href="#goals">Set one up</a></p>'))],
   topcats: ['Top categories', 'breakdown', (half) => { const s = C.summarize(st, fl.list.filter(C.inMonth(today().slice(0, 7)))), l = Object.entries(s.bySpec).filter(([id, v]) => v > 0 && !isIncome(id) && !spec(id).quiet).sort((a, b) => b[1] - a[1]).slice(0, half ? 4 : 5); return l.length ? l.map(([id, v]) => `<div class="w-row"><div class="bub-row"><span>${esc(spec(id).name)}</span><span class="num">${money(v, true)}</span></div>${meter(v / l[0][1], colorOf(id))}</div>`).join('') : none('Nothing spent yet this month.'); }],
   paycheck: ['Where your paycheck went', '', paycheckBody],
@@ -1046,7 +1064,7 @@ function importPage() {
   if (!ui.drafts) return `<p class="lede">Drop in anything you download from a bank or broker. Ledger works out what it is.</p>${ui.flash ? `<p class="good hint">${esc(ui.flash)}</p>` : ''}
     <label class="drop" style="display:block">Drop files here, or <span class="aslink">choose files</span>
       <input type="file" accept=".csv,.json" multiple hidden data-ch="files"></label>
-    ${ui.guide ? guideCard(ui.guide) : ''}${hintsCard()}${placesRow()}`;
+    ${ui.guide ? guideCard(ui.guide) : ''}${placesRow()}${helpCard()}`;
   const left = ui.drafts.filter(needs).length, inc = ui.drafts.filter((d) => d.include).length;
   return `${descList()}<div class="head"><h1 class="h-mid">Review ${ui.drafts.length} new transactions</h1><span class="grow"></span>
       <span class="muted small" id="leftcount">${left ? `${left} need your input` : 'All set'}</span>
@@ -1057,9 +1075,9 @@ function importPage() {
 }
 // Places files come from. Steps use [Button] for a drawn button.
 const PLACES = {
-  cap: { name: 'Capital One', logo: 'cap', steps: ['Sign in at capitalone.com and open one account: checking or a credit card.', 'Above the list of transactions, choose [View More] and then [Download Transactions].', 'Pick [CSV] and a date range that starts before your last import. Overlap is fine, repeats are skipped.', 'Choose [Export], then drop the file here. Do this once for each account.'], gives: 'New transactions, and for checking, your real balance on every day in the file.' },
+  cap: { name: 'Capital One', logo: 'cap', steps: ['Sign in at capitalone.com and open one account: checking or a credit card.', 'Above the list of transactions, choose [View More] and then [Download Transactions].', 'Pick [CSV] and a date range that starts before your last import. Overlap is fine, repeats are skipped.', 'Choose [Export], then drop the file here. Do this once for each account.'], gives: 'New transactions, and your real balance on every day in the file. For a card, type what you owe once on Net worth and the files keep it current.' },
   sch: { name: 'Charles Schwab', logo: 'sch', steps: ['Sign in at schwab.com and open [Accounts], then [Positions]. Pick one account.', 'Choose [Export] near the top right and save the CSV. This is what the account is worth today.', 'Now and then, also open [History], pick the longest date range, and choose [Export]. This is the money you moved in.', 'Drop the files here without renaming them. Do this once for each account.'], gives: 'What your investments are worth, and how much you have put in.' },
-  one: { name: 'OnePay', logo: 'one', steps: ['OnePay has no download I know of, so just open the app and read your balance.', 'Type it below. Add purchases yourself on the Transactions page.'], gives: 'Your OnePay balance for Net worth.', type: ['onepay', 'OnePay', 'cash'] },
+  one: { name: 'OnePay', logo: 'one', steps: ['OnePay has no download I know of, so open your card and read the current balance. Add anything still pending.', 'Type it below. Add purchases yourself on the Transactions page.'], gives: 'What you owe on the OnePay card, for Net worth.', type: ['onepay', 'OnePay card', 'card'] },
   other: { name: 'Another place', mark: '+', steps: ['Find the page that lists your transactions and look for [Download] or [Export].', 'Choose [CSV]. Not PDF, Excel or QuickBooks.', 'Drop it here. The first time, you will be asked which column is which. After that Ledger remembers.'], gives: 'Transactions from any bank or card.' },
 };
 const place = (k) => PLACES[k] || { ...PLACES.other, name: k, mark: k.slice(0, 1).toUpperCase() };
@@ -1070,18 +1088,18 @@ function guideCard(k) {
   const p = place(k);
   return `<div class="card guide mt"><div class="card-head"><h2>${mark(p)}${esc(p.name)}</h2><button class="link" data-act="guide" data-k="">Close</button></div>
     <ol>${p.steps.map((x) => `<li>${esc(x).replace(/\[(.+?)\]/g, '<span class="drawn">$1</span>')}</li>`).join('')}</ol>
-    ${p.type ? `<p>${typeBalance(p.type)}</p>` : ''}<p class="muted small">You get: ${p.gives} The buttons above are drawings, so the wording on the real site may differ a little.</p></div>`;
+    ${p.type ? `<p>${typeBalance(p.type, p.type[2] === 'card' ? 'What you owe today' : undefined)}</p>` : ''}<p class="muted small">You get: ${p.gives} The buttons above are drawings, so the wording on the real site may differ a little.</p></div>`;
 }
-// What would make Ledger more complete right now.
-function hintsCard() {
-  const at = st.places || {}, acc = st.accounts || [], old = (d, n) => !d || (Date.parse(today()) - Date.parse(d)) / 864e5 > n, latest = (l) => l.map((a) => C.valueAt(a.points, '9')?.date || '').sort().pop() || '';
-  const open = (k, l = 'Show me how') => `<button data-act="guide" data-k="${k}">${l}</button>`, out = [];
-  if (old(at.cap, 14)) out.push([at.cap ? `Capital One was last imported ${ago(at.cap)}.` : 'Your Capital One checking and card transactions.', open('cap')]);
-  if (at.cap && !acc.some((a) => a.id.startsWith('cap-'))) out.push(['Your checking balance. Import the checking file again: its transactions are skipped, but its balances fill in Net worth.', open('cap')]);
-  if (old(latest(acc.filter((a) => a.kind === 'card')), 30) || old(latest(acc.filter((a) => a.id === 'onepay')), 30)) out.push(['Balances no file includes: what you owe on your card, and OnePay.', '<a href="#networth">Type them on Net worth</a>']);
-  if (old(latest(acc.filter((a) => a.id.startsWith('sch-'))), 30)) out.push([at.sch ? 'Your Schwab values are over a month old.' : 'What your investments are worth.', open('sch')]);
-  return `<div class="card mt"><h2>${out.length ? 'Worth bringing in' : 'You are up to date'}</h2>${out.map(([t, b]) => `<div class="ask-row"><span>${t}</span>${b}</div>`).join('')}</div>`;
-}
+const HELP = [
+  ['How do I get my transactions?', 'Sign in to your bank or card on a computer, open the account, and look for Download or Export near the list of transactions. Choose CSV, then drop the file at the top of this page. Do it once for each account.'],
+  ['What if Ledger doesn’t know my bank?', 'Any bank works. The first time, Ledger shows you the file and asks which column is the date, the description and the amount. After that it remembers.'],
+  ['Will I get the same transaction twice?', 'No. Anything you already imported is skipped, so it is safe to pick dates that overlap. Card payments between your own accounts are skipped too.'],
+  ['How do I add balances and investments?', 'Type them on <a href="#networth">Net worth</a>. Some files, such as checking and brokerage ones, fill them in for you.'],
+  ['What if there is no download?', 'Add purchases by hand on <a href="#transactions">Transactions</a>, and type the balance on <a href="#networth">Net worth</a>.'],
+  ['How often should I do this?', 'Every week or two is plenty. The weekly recap on Home is ready on Mondays.'],
+  ['Who can see my files?', 'Only you. They are read inside this browser and never uploaded. Turn on a backup folder in <a href="#settings">Settings</a> so you don’t lose them.'],
+];
+const helpCard = () => `<div class="card help mt"><h2>Help with importing</h2>${HELP.map(([q, a]) => `<details><summary>${q}</summary><p class="muted">${a}</p></details>`).join('')}</div>`;
 function placesRow() {
   const at = st.places || {}, used = Object.keys(at).sort((a, b) => at[b].localeCompare(at[a])), rest = Object.keys(PLACES).filter((k) => !used.includes(k));
   const b = (k, sub) => `<button class="place ${ui.guide === k ? 'on' : ''}" data-act="guide" data-k="${esc(k)}">${mark(place(k))}<span><b>${esc(place(k).name)}</b><br><span class="muted small">${sub}</span></span></button>`;
@@ -1133,6 +1151,8 @@ async function readFiles(files) {
     if (file.kind === 'moves') { const a = C.account(st, file.id, file.name, 'invest'); Object.assign(a, { moves: { ...a.moves, ...file.moves }, until: file.until > (a.until || '') ? file.until : a.until }); news.push(`${a.name}: read ${Object.keys(file.moves).length} transfers`); }
     if (file.kind !== 'txns') { (st.places ||= {}).sch = today(); continue; }
     if (file.balances) { const a = C.account(st, file.balances.id, file.balances.name, 'cash'), n = Object.keys(a.points).length; Object.assign(a.points, file.balances.points); if (Object.keys(a.points).length > n) news.push(`${a.name}: read ${Object.keys(file.balances.points).length} daily balances`); }
+    const card = file.card && ((st.accounts || []).find((a) => a.kind === 'card' && file.card.nos.includes(a.no)) || (st.accounts || []).find((a) => a.id === 'card'));
+    if (card) { const was = JSON.stringify(card.points); if (C.rollCard(card, file.card) && JSON.stringify(card.points) !== was) news.push(`${card.name}: you owe ${money(C.valueAt(card.points, today()).v)}`); }
     const { rows } = file; bank = true; ui.used.add(file.place);
     C.importKeys(rows).forEach((key, i) => {
       if (seen.has(key)) { skipped++; return; }
@@ -1279,7 +1299,7 @@ const acts = {
   guide: (el) => { ui.guide = ui.guide === el.dataset.k ? '' : el.dataset.k; render(); $('.guide')?.scrollIntoView({ block: 'center', behavior: M.still() ? 'auto' : 'smooth' }); },
   balsave: (el) => {
     const v = cents(el.previousElementSibling.value), { id, name, kind } = el.dataset; if (!Number.isFinite(v)) return el.previousElementSibling.classList.add('invalid');
-    const a = C.account(st, id, name, kind); a.points[today()] = v; if (id === 'onepay') (st.places ||= {}).one = today(); commit(`Saved ${a.name}: ${money(v)}`);
+    const a = C.account(st, id, name, kind); C.setPoint(a, today(), v); if (id === 'onepay') (st.places ||= {}).one = today(); commit(`Saved ${a.name}: ${money(v)}`);
   },
   mapcancel: () => { ui.maps.shift(); render(); },
   mapsave: async () => { const m = ui.maps.shift(); (st.formats ||= {})[m.sig] = { ...m.guess, name: m.guess.name.trim() }; commit(); await readFiles([new File([m.text], m.fileName)]); },
@@ -1288,12 +1308,16 @@ const acts = {
     const name = $('#na-name').value.trim(), v = cents($('#na-v').value); $('#na-name').classList.toggle('invalid', !name); $('#na-v').classList.toggle('invalid', !Number.isFinite(v)); if (!name || !Number.isFinite(v)) return;
     C.account(st, C.newId('a'), name, $('#na-kind').value).points[today()] = v; commit(`Added ${name}`);
   },
+  scoreadd: () => {
+    const v = +$('#sc-v').value, d = $('#sc-d').value, ok = Number.isInteger(v) && v >= 300 && v <= 850, when = d && d <= today(); $('#sc-v').classList.toggle('invalid', !ok); $('#sc-d').classList.toggle('invalid', !when); if (!ok || !when) return;
+    (st.score ||= {})[d] = v; commit(`Saved your score: ${v}`);
+  },
   acctdel: (el) => { const a = st.accounts.find((x) => x.id === el.dataset.id); st.accounts = st.accounts.filter((x) => x !== a); commit(`Removed ${a.name}`); },
   pointadd: (el) => {
     const [d, v] = [...el.parentElement.querySelectorAll('input')], n = cents(v.value); v.classList.toggle('invalid', !Number.isFinite(n)); d.classList.toggle('invalid', !d.value || d.value > today()); if (!Number.isFinite(n) || !d.value || d.value > today()) return;
-    const a = st.accounts.find((x) => x.id === el.dataset.id); a.points[d.value] = n; commit(`Saved ${a.name} for ${dayLabel(d.value)}`);
+    const a = st.accounts.find((x) => x.id === el.dataset.id); C.setPoint(a, d.value, n); commit(`Saved ${a.name} for ${dayLabel(d.value)}`);
   },
-  pointdel: (el) => { const a = st.accounts.find((x) => x.id === el.dataset.id); delete a.points[el.dataset.k]; commit(`Removed the value for ${dayLabel(el.dataset.k)}`); },
+  pointdel: (el) => { const a = st.accounts.find((x) => x.id === el.dataset.id); delete a.points[el.dataset.k]; if (a.typed === el.dataset.k) delete a.typed; commit(`Removed the value for ${dayLabel(el.dataset.k)}`); },
   tnew: (el) => { ui.tf = { id: '', kind: el.dataset.kind, spec: '', per: 'month', rule: 'fixed', amt: 0 }; ui.gf = null; render(); $('.tform select').focus(); },
   tedit: (el) => { const t = targets().find((x) => x.id === el.dataset.id); ui.tf = { ...t, kind: isIncome(t.spec) ? 'earn' : 'limit' }; ui.gf = null; render(); },
   tcancel: () => { ui.tf = null; render(); },

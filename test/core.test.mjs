@@ -1,7 +1,7 @@
 // Run: node --test test/   (fixtures are made up; never put real data in this repo)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultState, parseBankCsv, importKeys, classify, learn, merchantKey, summarize, didYouMean, groupNights, toCents, slug, flow, suggest, attention, applyUpdate, isState, isoDay, repeats, nextDate, sources, readCsv, readRows, toDate, valueAt, worthAt, putIn, ruleAmount, targetStatus, goalStatus, account, addDays, monday, upcoming, forecast, safeToSpend, recap, noSpend, onThisDay } from '../js/core.js';
+import { rollCard, setPoint, scoreBand, defaultState, parseBankCsv, importKeys, classify, learn, merchantKey, summarize, didYouMean, groupNights, toCents, slug, flow, suggest, attention, applyUpdate, isState, isoDay, repeats, nextDate, sources, readCsv, readRows, toDate, valueAt, worthAt, putIn, ruleAmount, targetStatus, goalStatus, account, addDays, monday, upcoming, forecast, safeToSpend, recap, noSpend, onThisDay } from '../js/core.js';
 
 const CHK = `Account Number,Transaction Description,Transaction Date,Transaction Type,Transaction Amount,Balance
 1111,Deposit from ACME CO PAYROLL,12/18/26,Credit,1000.50,2000
@@ -218,4 +218,21 @@ test('no-spend days and on this day', () => {
 test('a typed checking balance joins the imported account', () => {
   const st = defaultState(); account(st, 'cap', 'Checking', 'cash').points['2026-01-01'] = 5; account(st, 'cap-1', 'Checking', 'cash').points['2026-01-02'] = 6;
   assert.deepEqual([st.accounts.length, st.accounts[0].id, st.accounts[0].points], [1, 'cap-1', { '2026-01-01': 5, '2026-01-02': 6 }]);
+});
+
+test('one typed card balance and its file give the balance on every posting day', () => {
+  const file = (rows) => readCsv('Transaction Date,Posted Date,Card No.,Description,Category,Debit,Credit\n' + rows.join('\n'), 'x.csv').card;
+  const a = account(defaultState(), 'card', 'Card', 'card'); setPoint(a, '2026-01-10', 10000);
+  assert.ok(rollCard(a, file(['2026-01-12,2026-01-12,11,Pay,,,60.00', '2026-01-10,2026-01-10,11,A,,30.00,', '2026-01-04,2026-01-05,11,B,,20.00,'])));
+  assert.deepEqual(a.points, { '2026-01-05': 7000, '2026-01-10': 10000, '2026-01-12': 4000 });
+  assert.equal(rollCard(a, file(['2026-02-01,2026-02-01,22,Other card,,5.00,'])), false);
+  assert.equal(rollCard(a, file(['2026-02-01,2026-02-01,11,After a gap,,5.00,'])), false);
+  rollCard(a, file(['2026-01-14,2026-01-14,11,Later,,1.00,', '2026-01-12,2026-01-12,11,Pay,,,60.00', '2026-01-12,2026-01-12,11,Late,,2.00,', '2026-01-09,2026-01-09,11,C,,0.00,']));
+  assert.deepEqual([a.points['2026-01-12'], a.points['2026-01-14']], [4200, 4300]);
+  setPoint(a, '2026-01-15', 500); assert.equal(a.typed, '2026-01-15');
+});
+test('score bands and typed investments that become an imported account', () => {
+  assert.deepEqual([300, 579, 580, 739, 740, 850].map(scoreBand), ['Poor', 'Poor', 'Fair', 'Good', 'Very good', 'Exceptional']);
+  const st = defaultState(); account(st, 'invest', 'Investments', 'invest').points['2026-01-01'] = 5; account(st, 'sch-1', 'IRA', 'invest');
+  assert.deepEqual(st.accounts.map((a) => [a.id, a.name]), [['sch-1', 'IRA']]);
 });
