@@ -11,21 +11,33 @@ const ui = {
   drafts: null, skipKeys: [], skipped: 0, flash: '', update: null, copies: null, toast: null,
   match: null, attEdit: null, attLimit: 5, attOpen: localStorage.getItem('ledger.att') !== 'closed', fullSpan: false,
   view: localStorage.getItem('ledger.view') || 'flow', billOpen: '', billMonth: '',
+  guide: '', maps: [], used: new Set(), acct: '', tf: null, gf: null, // open import guide, files waiting for column names, places read, open account, limit and goal being edited
   trend: 'all', trendSpecs: null, deleting: null, rq: '', rfrom: '', popKey: '', details: false, countKey: '', navOpen: localStorage.getItem('ledger.nav') !== 'closed',
 };
-// Colors for each scheme: [income, necessary, non essential], accent, and a soft wash for the sidebar and top bar.
+// Each scheme colors the whole site. colors: income, necessary, non essential. more: savings, invested, left after necessary.
+// accent: buttons, links, headings. wash: page background. side: the menu.
 const SCHEMES = {
-  harbor: { name: 'Classic', colors: ['#2f9e6e', '#4a78b5', '#f1745e'], accent: '#4a78b5', wash: '#eef3f8' },
-  sunrise: { name: 'Sunrise', colors: ['#c79a5b', '#4f252a', '#f1745e'], accent: '#e06464', wash: '#fbe9e4' },
-  sunset: { name: 'Sunset', colors: ['#e3a87c', '#493129', '#efa3a0'], accent: '#8b597b', wash: '#fff1e6' },
-  sunburn: { name: 'Sunburn', colors: ['#698ea2', '#152935', '#e4a576'], accent: '#698ea2', wash: '#eef1f0' },
-  evening: { name: 'Evening', colors: ['#73766a', '#2d4354', '#9e6752'], accent: '#9e6752', wash: '#f6ece0' },
-  twilight: { name: 'Twilight', colors: ['#ed9e59', '#44174e', '#a34054'], accent: '#a34054', wash: '#f7e8e7' },
-  sandy: { name: 'Sandy Toes', colors: ['#658689', '#94b9cc', '#6dabc4'], accent: '#4f8fae', wash: '#f5efea' },
-  lake: { name: 'Cauldron Lake', colors: ['#fdbd5b', '#5b310b', '#e97108'], accent: '#9f4e0a', wash: '#fff3e0' },
+  harbor: { name: 'Classic', colors: ['#2f9e6e', '#4a78b5', '#f1745e'], more: ['#d89b1c', '#2f8f9d', '#8b597b'], accent: '#4a78b5', wash: '#e8f0fa', side: '#27476f' },
+  sunrise: { name: 'Sunrise', colors: ['#c79a5b', '#4f252a', '#f1745e'], more: ['#5f8f8a', '#8a6fa0', '#b5656b'], accent: '#d4504f', wash: '#fde9e2', side: '#7a2e35' },
+  sunset: { name: 'Sunset', colors: ['#e3a87c', '#493129', '#efa3a0'], more: ['#6c8ea6', '#5f9a8a', '#8b597b'], accent: '#8b597b', wash: '#fdeee2', side: '#5d3b57' },
+  sunburn: { name: 'Sunburn', colors: ['#698ea2', '#152935', '#e4a576'], more: ['#4fa38f', '#2f6f86', '#8a6f9e'], accent: '#4f7f98', wash: '#e6eef1', side: '#152935' },
+  evening: { name: 'Evening', colors: ['#73766a', '#2d4354', '#9e6752'], more: ['#cfa14a', '#5f8f8f', '#8a6a86'], accent: '#9e6752', wash: '#f5ebde', side: '#2d4354' },
+  twilight: { name: 'Twilight', colors: ['#ed9e59', '#44174e', '#a34054'], more: ['#6a7fb5', '#4f9a94', '#8a4f7d'], accent: '#a34054', wash: '#f7e6e8', side: '#3a1442' },
+  sandy: { name: 'Sandy Toes', colors: ['#658689', '#94b9cc', '#6dabc4'], more: ['#dcb069', '#3f7f8f', '#a58a9e'], accent: '#4f8fae', wash: '#f5ede4', side: '#35596b' },
+  lake: { name: 'Cauldron Lake', colors: ['#fdbd5b', '#5b310b', '#e97108'], more: ['#5f8f6b', '#3f7d8a', '#9f4e0a'], accent: '#b45a0b', wash: '#fff0d9', side: '#5b310b' },
+  olive: { name: 'Olive Grove', colors: ['#5f9d4e', '#2f4f3a', '#b5792d'], more: ['#d4b02f', '#5f939e', '#8a6f4e'], accent: '#4c7a3f', wash: '#ebf3e1', side: '#2f4f3a' },
+  lavender: { name: 'Lavender Haze', colors: ['#6f8fd8', '#4b3b7a', '#b57bc4'], more: ['#d9a441', '#3f9d92', '#7d6bb0'], accent: '#7257b5', wash: '#f0ebfa', side: '#4b3b7a' },
+  cherry: { name: 'Cherry Blossom', colors: ['#6f9f58', '#7a1f3d', '#e0708f'], more: ['#dfa528', '#4f86a3', '#a8577f'], accent: '#b83a62', wash: '#fdeaf0', side: '#7a1f3d' },
 };
-// The everyday meaning of each number: money in is green, saved is gold, and so on.
-const METRIC = { income: '#2f9e6e', necessary: '#4a78b5', nonessential: '#f1745e', savings: '#d89b1c', discretionary: '#8b597b', invested: '#2f8f9d', spending: '#e06464' };
+// Font choices: [name, text font, heading and big-number font].
+const FONTS = {
+  bricolage: ['Bricolage', '"Bricolage Grotesque"', '"Bricolage Grotesque"'],
+  fraunces: ['Fraunces', 'Figtree', 'Fraunces'],
+  nunito: ['Nunito', 'Nunito', 'Nunito'],
+  avenir: ['Avenir', '"Avenir Next"', '"Avenir Next"'],
+};
+// The color of each number, filled in from the scheme.
+const METRIC = {};
 // Every page: id, name, menu group, and the lines of its icon (20 × 20).
 const NAV = [
   ['overview', 'Overview', 'Look back', '<rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/>'],
@@ -33,6 +45,8 @@ const NAV = [
   ['trends', 'Trends', 'Look back', '<path d="M3 14l4.5-5 3.5 3 6-7M13 5h4v4"/>'],
   ['highlights', 'Highlights', 'Look back', '<path d="M10 3l2.1 4.5 4.9.6-3.6 3.4.9 4.9L10 14l-4.3 2.4.9-4.9L3 8.1l4.9-.6z"/>'],
   ['bills', 'Bills & Subscriptions', 'Plan', '<rect x="3" y="4.5" width="14" height="12.5" rx="2.5"/><path d="M3 8.5h14M7 3v3M13 3v3M7.5 12.8l1.8 1.7 3.2-3.4"/>'],
+  ['goals', 'Goals & Limits', 'Plan', '<circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="3.4"/><path d="M10 10h.01"/>'],
+  ['networth', 'Net worth', 'Plan', '<path d="M3 16.500h14M5 16.500v-5M10 16.500v-8M15 16.500v-12"/>'],
   ['transactions', 'Transactions', 'Manage', '<path d="M7.5 5H17M7.5 10H17M7.5 15H17M3.5 5h.01M3.5 10h.01M3.5 15h.01"/>'],
   ['import', 'Import', 'Manage', '<path d="M10 3v9M6.5 8.8L10 12.3l3.5-3.5M3.5 13v2A2 2 0 005.500 17h9a2 2 0 002-2v-2"/>'],
   ['categories', 'Categories', 'Manage', '<path d="M3.5 9.300V4.500a1 1 0 011-1h4.800l7.200 7.200-5.800 5.800zM7 7h.01"/>'],
@@ -57,7 +71,7 @@ const dayLabel = (d) => new Date(d + 'T12:00').toLocaleString('en-US', { month: 
 const shiftMonth = (ym, n) => { const d = new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1 + n, 15); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const route = () => location.hash.slice(1) || pages().find((p) => !p.off).id;
 const spec = (id) => C.specById(st, id);
-const colorOf = (id) => { const s = spec(id); return s ? C.specColor(st, s) : 'var(--muted)'; };
+const colorOf = (id) => { const s = spec(id); return s ? specColor(s) : 'var(--muted)'; };
 const cents = (v) => Math.round(parseFloat(String(v).replace(/[$,]/g, '')) * 100);
 const sortTxns = () => st.txns.sort((a, b) => b.date.localeCompare(a.date) || (a.id < b.id ? 1 : -1));
 // Every change goes through commit(), which remembers the state before it so it can be undone (the last 20). A label also shows a message.
@@ -121,10 +135,20 @@ function specOptions(type, sel, suggested = [], none = 'Unmatched') {
 const typeOptions = (sel) => Object.entries(TYPES).map(([k, v]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${v}</option>`).join('');
 const descList = () => `<datalist id="descs">${C.knownDescs(st).map((d) => `<option value="${esc(d)}">`).join('')}</datalist>`;
 function applyScheme() {
-  const s = SCHEMES[st.settings.scheme] || SCHEMES.harbor, css = document.documentElement.style;
-  css.setProperty('--accent', s.accent); css.setProperty('--wash-light', s.wash);
+  const s = SCHEMES[st.settings.scheme] || SCHEMES.harbor, css = document.documentElement.style, [, text, head] = FONTS[st.settings.font] || FONTS.bricolage;
+  for (const k of ['accent', 'wash', 'side']) css.setProperty('--' + k, s[k]);
+  css.setProperty('--text-font', text); css.setProperty('--head-font', head);
+  const [income, necessary, nonessential] = s.colors.map(tone), [savings, invested, discretionary] = s.more.map(tone);
+  Object.assign(METRIC, { income, necessary, nonessential, savings, invested, discretionary, spending: nonessential });
   for (const [k, v] of Object.entries(METRIC)) css.setProperty('--m-' + k, v);
 }
+// Very dark colors would vanish on a dark page, so they are lightened there.
+const darkMode = matchMedia('(prefers-color-scheme: dark)');
+function tone(hex) {
+  const n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255], light = (c[0] * 299 + c[1] * 587 + c[2] * 114) / 1000;
+  return !darkMode.matches || light > 105 ? hex : '#' + c.map((x) => Math.round(x + (255 - x) * ((105 - light) / 230 + 0.1)).toString(16).padStart(2, '0')).join('');
+}
+const specColor = (s) => tone(C.specColor(st, s));
 // Dark or light text, whichever reads better on a hex background.
 const inkOn = (hex) => { const n = parseInt(String(hex).slice(1), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 150 ? '#1d1f22' : '#fff'; };
 const inPeriod = () => (ui.period === 'month' ? C.inMonth(ui.ym) : C.inYear(ui.y));
@@ -139,7 +163,7 @@ async function boot() {
   }
   st = await store.init((state) => {
     const first = !st; adopt(state);
-    if (first) start(); else if (!ui.editing && !ui.adding && !ui.drafts && !ui.match && !ui.attEdit) render(); // never wipe a half-filled form
+    if (first) start(); else if (!ui.editing && !ui.adding && !ui.drafts && !ui.match && !ui.attEdit && !ui.maps.length && !ui.tf && !ui.gf) render(); // never wipe a half-filled form
   });
   if (!st) return welcome();
   start();
@@ -172,7 +196,7 @@ function start() {
   render();
   if (start.done) return; // listeners only once (restore calls start again)
   start.done = true;
-  window.onhashchange = render;
+  window.onhashchange = render; darkMode.addEventListener('change', () => { applyScheme(); render(); });
   document.addEventListener('backup', renderStatus);
   app.addEventListener('click', onClick); app.addEventListener('change', onChange); app.addEventListener('input', onInput);
   app.addEventListener('mouseover', (e) => { const box = $('#tip'); if (box) box.innerHTML = tips[e.target.closest('[data-tip]')?.dataset.tip] || tips.whole; });
@@ -196,7 +220,7 @@ async function renderStatus() {
 }
 
 // ---------- shell ----------
-const PAGES = { overview, breakdown, trends, highlights, bills, transactions, import: importPage, categories, settings };
+const PAGES = { overview, breakdown, trends, highlights, bills, goals, networth, transactions, import: importPage, categories, settings };
 const PERIOD_PAGES = new Set(['overview', 'breakdown']);
 const box = (name, ch, on) => `<label class="cmpbox"><input type="checkbox" data-ch="${ch}" ${on ? 'checked' : ''}> ${name}</label>`;
 // Controls each page puts either side of the centered title: [left, right].
@@ -301,12 +325,12 @@ function overview() {
     const rows = st.specs.filter((s) => s.group === g.id && (cur.bySpec[s.id] || 0) !== 0).sort((a, b) => cur.bySpec[b.id] - cur.bySpec[a.id]);
     const total = rows.reduce((a, s) => a + cur.bySpec[s.id], 0);
     const inc = g.kind === 'income', of = inc ? cur.income : cur.spending;
-    return `<div class="card"><h2><span class="dot" style="background:${g.color}"></span>${esc(g.name)}</h2><div class="bars">
+    return `<div class="card"><h2><span class="dot" style="background:${tone(g.color)}"></span>${esc(g.name)}</h2><div class="bars">
       ${rows.length ? rows.map((s) => {
         const v = cur.bySpec[s.id], cv = c.bySpec?.[s.id] || 0, back = cur.backBySpec[s.id];
         const d = cmp.s ? v - cv : 0;
         return `<div class="row" data-flip="row-${s.id}" data-act="drill" data-spec="${s.id}" role="button" tabindex="0" title="See these transactions"><div class="name">${esc(s.name)}</div>
-          <div class="track"><i style="width:${Math.max(2, (Math.abs(v) / (inc ? Math.max(1, cur.income) : max)) * 100)}%;background:${v < 0 ? 'var(--good)' : C.specColor(st, s)}"></i></div>
+          <div class="track"><i style="width:${Math.max(2, (Math.abs(v) / (inc ? Math.max(1, cur.income) : max)) * 100)}%;background:${v < 0 ? 'var(--good)' : specColor(s)}"></i></div>
           <div class="amt ${v < 0 ? 'good' : ''}">${v < 0 ? '+' + money(-v) : money(v)}</div><div class="pct">${pct(v, of)}%</div><div class="delta">${cmp.s && Math.round(d) ? `<span class="${d > 0 === inc ? 'good' : 'bad'}">${d > 0 ? '▲' : '▼'} ${short(Math.abs(d))}</span>` : ''}</div>
           ${back ? `<div class="note">${v < 0 && !inc ? 'More came back than you spent: ' : 'after '}${money(back)} of repayments</div>` : ''}</div>`;
       }).join('') : '<p class="muted small">Nothing this period.</p>'}
@@ -324,7 +348,7 @@ function overview() {
 function savingsCard(cur, cmp, goal) {
   const rate = cur.income > 0 ? cur.savings / cur.income : 0, r = 52, circ = 2 * Math.PI * r;
   const nec = st.groups.find((g) => g.kind === 'necessary'), non = st.groups.find((g) => g.kind === 'nonessential');
-  const parts = [[nec?.name || 'Necessary Expense', cur.necessary, nec?.color], [non?.name || 'Non Essential Expense', cur.nonessential, non?.color], ['Savings', Math.max(0, cur.savings), METRIC.savings]];
+  const parts = [[nec?.name || 'Necessary Expense', cur.necessary, nec ? tone(nec.color) : METRIC.necessary], [non?.name || 'Non Essential Expense', cur.nonessential, non ? tone(non.color) : METRIC.nonessential], ['Savings', Math.max(0, cur.savings), METRIC.savings]];
   const whole = Math.max(1, cur.income, parts.reduce((a, p) => a + Math.max(0, p[1]), 0));
   const cr = cmp.s && cmp.s.income > 0 ? Math.round((cmp.s.savings / cmp.s.income) * 100) : null;
   return `<div class="card savings-card spot"><h2><span class="dot" style="background:var(--m-savings)"></span>Savings</h2>
@@ -353,9 +377,9 @@ function waffle(parts, whole, ofIncome) {
 let tips = {};
 function mosaicParts(s) {
   const parts = st.groups.filter((g) => g.kind !== 'income').map((g) => {
-    const items = st.specs.filter((x) => x.group === g.id).map((x) => ({ id: x.id, name: x.name, color: C.specColor(st, x), v: Math.max(0, s.bySpec[x.id] || 0), spec: true }))
+    const items = st.specs.filter((x) => x.group === g.id).map((x) => ({ id: x.id, name: x.name, color: specColor(x), v: Math.max(0, s.bySpec[x.id] || 0), spec: true }))
       .filter((i) => i.v > 0).sort((a, b) => b.v - a.v);
-    return { id: g.id, name: g.name, color: g.color, items, v: Math.max(0, st.specs.reduce((a, x) => a + (x.group === g.id ? s.bySpec[x.id] || 0 : 0), 0)) };
+    return { id: g.id, name: g.name, color: tone(g.color), items, v: Math.max(0, st.specs.reduce((a, x) => a + (x.group === g.id ? s.bySpec[x.id] || 0 : 0), 0)) };
   });
   const saved = Math.max(0, s.savings), inv = Math.min(saved, Math.max(0, s.invested));
   parts.push({ id: 'saved', name: 'Savings', color: METRIC.savings, v: saved, up: true,
@@ -404,7 +428,7 @@ function notDrawn(s) {
 function flowChart(s, txns, label, cs) {
   const W = 1160, X = [165, 380, 645, 880], N = 12, GAP = 12, SLOT = 25; // column positions, bar width, space between bars, least room for a label
   const parts = mosaicParts(s), cParts = cs ? partsById(cs) : null, OTHER = { back: ['Repayments', '#1f9d6b'], dip: ['From earlier savings', METRIC.savings] };
-  const from = C.sources(st, s).map((x) => ({ ...x, up: true, name: x.spec ? spec(x.id).name : OTHER[x.id][0], color: x.spec ? C.specColor(st, spec(x.id)) : OTHER[x.id][1] }));
+  const from = C.sources(st, s).map((x) => ({ ...x, up: true, name: x.spec ? spec(x.id).name : OTHER[x.id][0], color: x.spec ? specColor(spec(x.id)) : OTHER[x.id][1] }));
   const total = from.reduce((a, x) => a + x.v, 0), k = 400 / Math.max(1, total), h = (v) => Math.max(1.5, v * k), tip = (it, part) => bub(itemTip(it, part, s, txns, label, cParts));
   // Stack bars top to bottom, leaving room for each label.
   const stack = (list, y, slot = SLOT) => { let mid = -99; for (const n of list) { n.h = h(n.v); n.y = Math.max(y, mid + slot - n.h / 2); mid = n.y + n.h / 2; y = n.y + n.h + GAP; } return y; };
@@ -522,7 +546,7 @@ function trends() {
   const sums = ms.map((m) => ({ ...C.summarize(st, fl.list.filter(C.inMonth(m))), m, label: monthLabel(m), tick: tick(m) }));
   const used = st.specs.filter((s) => C.groupOf(st, s.id)?.kind !== 'income' && fl.list.some((t) => t.spec === s.id));
   if (!ui.trendSpecs) ui.trendSpecs = new Set(used.slice(0, 1).map((s) => s.id));
-  const series = used.filter((s) => ui.trendSpecs.has(s.id)).map((s) => ({ id: s.id, name: s.name, color: C.specColor(st, s) }));
+  const series = used.filter((s) => ui.trendSpecs.has(s.id)).map((s) => ({ id: s.id, name: s.name, color: specColor(s) }));
   const sRows = sums.map((r) => ({ label: r.label, tick: r.tick, v: r.bySpec }));
   const totals = series.map((sr) => ({ ...sr, sum: sums.reduce((a, r) => a + (r.bySpec[sr.id] || 0), 0) }));
   const ys = years.map((y) => ({ y, ...C.summarize(st, fl.list.filter(C.inYear(y))) }));
@@ -530,7 +554,7 @@ function trends() {
   return `<p class="lede">${ui.trend === 'all' ? 'Every month since you started tracking.' : `Month by month through ${ui.trend}.`}</p>
     <div class="card"><h2>Income vs. spending</h2>
       ${chart(sums, [{ k: 'income', label: 'Income', color: METRIC.income }, { k: 'spending', label: 'Spending', color: METRIC.spending }], { k: 'savings', label: 'Savings', color: METRIC.savings })}</div>
-    <div class="card mt"><h2>Compare categories</h2><div class="chips">${used.map((s) => `<button data-act="tspec" data-s="${s.id}" class="${ui.trendSpecs.has(s.id) ? 'on' : ''}" style="--c:${C.specColor(st, s)}"><span class="dot" style="background:${C.specColor(st, s)}"></span>${esc(s.name)}</button>`).join('')}
+    <div class="card mt"><h2>Compare categories</h2><div class="chips">${used.map((s) => `<button data-act="tspec" data-s="${s.id}" class="${ui.trendSpecs.has(s.id) ? 'on' : ''}" style="--c:${specColor(s)}"><span class="dot" style="background:${specColor(s)}"></span>${esc(s.name)}</button>`).join('')}
         ${ui.trendSpecs.size ? '<button class="link" data-act="tclear">Clear</button>' : ''}</div>
       ${series.length ? `<div class="legend mt">${totals.map((t) => `<span><span class="dot" style="background:${t.color}"></span>${esc(t.name)} <b class="num">${money(t.sum, true)}</b> <span class="muted">· ${money(t.sum / Math.max(1, ms.length), true)}/mo</span></span>`).join('')}
         ${series.length > 1 ? `<span>Together <b class="num">${money(totals.reduce((a, t) => a + t.sum, 0), true)}</b></span>` : ''}</div>${stackChart(sRows, series)}` : '<p class="muted small mt">Pick one or more above to see them month by month.</p>'}</div>
@@ -649,6 +673,103 @@ function billCalendar(all, upcoming) {
   return `<div class="card bill-cal"><div class="card-head"><h2>${monthLabel(m)}</h2><div class="stepper"><button data-act="billmonth" data-n="-1" aria-label="Earlier month">‹</button><button data-act="billmonth" data-n="1" aria-label="Later month">›</button></div></div>
     <div class="bc-grid">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => `<b>${d}</b>`).join('')}${cells}</div>
     <div class="legend bc-key"><span><i class="bill done"></i>Bill</span><span><i class="sub done"></i>Subscription</span><span><i class="pay done"></i>Payday</span><span><i class="bill"></i>Expected</span></div></div>`;
+}
+
+// ---------- net worth ----------
+// Lines over time. A missing value leaves a gap instead of a guess.
+function lines(rows, series) {
+  const W = 1100, H = 300, L = 56, R = 78, B = 26, n = rows.length, vals = rows.flatMap((r) => series.map((x) => r[x.k]).filter((v) => v !== null));
+  const max = Math.max(1, ...vals), min = Math.min(0, ...vals), y = (v) => 12 + ((max - v) / (max - min)) * (H - B - 12), x = (i) => L + (n > 1 ? (i / (n - 1)) * (W - L - R) : (W - L - R) / 2), step = (W - L - R) / Math.max(1, n - 1);
+  let g = '', labels = [];
+  for (const v of [max, max / 2, 0, min].filter((v, i, a) => a.indexOf(v) === i && (v !== min || min < 0))) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${short(v)}</text>`;
+  rows.forEach((r, i) => { if (i % Math.ceil(n / 14) === 0) g += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${r.tick}</text>`; });
+  for (const sr of series) {
+    let d = '', pen = false, end = -1; rows.forEach((r, i) => { if (r[sr.k] === null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)} ${y(r[sr.k]).toFixed(1)}`; pen = true; end = i; });
+    if (end < 0) continue;
+    g += `<path d="${d}" fill="none" stroke="${sr.color}" stroke-width="2" stroke-linejoin="round" ${sr.dash ? 'stroke-dasharray="5 5"' : ''}/><circle cx="${x(end)}" cy="${y(rows[end][sr.k])}" r="4.500" fill="${sr.color}" stroke="var(--panel)" stroke-width="2"/>`;
+    labels.push({ y: y(rows[end][sr.k]), x: x(end), v: rows[end][sr.k] });
+  }
+  labels.sort((a, b) => a.y - b.y).forEach((l, i, a) => { if (i) l.y = Math.max(l.y, a[i - 1].y + 15); g += `<text class="bar-total" x="${l.x + 10}" y="${l.y + 4}">${short(l.v)}</text>`; });
+  const hit = rows.map((r, i) => `<rect class="hit" x="${x(i) - step / 2}" y="0" width="${step}" height="${H - B}" data-bub="${bub(`<div class="bub-head">${r.label}</div>${series.map((x) => `<div class="bub-row"><span><span class="dot" style="background:${x.color}"></span>${x.label}</span><b class="num">${r[x.k] === null ? 'not known' : money(r[x.k], true)}</b></div>`).join('')}`)}"/>`).join('');
+  return `<div class="legend">${series.map((x) => `<span><span class="dot" style="${x.dash ? `border:2px dotted ${x.color}` : `background:${x.color}`}"></span>${x.label}</span>`).join('')}</div><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${series.map((x) => x.label).join(', ')} by month">${hit}${g}</svg>`;
+}
+const KINDS = { cash: 'Cash', invest: 'Investments', card: 'Owed' };
+function networth() {
+  const all = st.accounts || [], now = today(), known = all.filter((a) => C.valueAt(a.points, now)), total = C.worthAt(all, now), waiting = all.filter((a) => !known.includes(a));
+  const form = `<div class="card mt"><h2>Add an account</h2><p class="muted small">For anything you can’t download: a savings account, a retirement plan, cash at home. Type its value whenever you like.</p>
+    <div class="toolbar"><input id="na-name" placeholder="Name, e.g. Savings" aria-label="Account name"><select id="na-kind" aria-label="Kind">${Object.entries({ cash: 'Cash', invest: 'Investments', card: 'Card or money you owe' }).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><input id="na-v" inputmode="decimal" placeholder="Value today" aria-label="Value today" style="width:130px"><button class="primary" data-act="acctadd">Add</button></div></div>`;
+  if (!known.length) return `<div class="page-title"><h1>What you have, minus what you owe</h1><p class="lede">Nothing here is ever estimated, so it starts with real balances. The quickest way is to drop your checking and Schwab files on <a href="#import">Import</a>.</p></div>${form}`;
+  const of = (k) => all.filter((a) => a.kind === k), first = [...all.flatMap((a) => [...Object.keys(a.points), ...Object.keys(a.moves || {})]), ...st.txns.filter((t) => t.type === 'inv').map((t) => t.date)].sort()[0].slice(0, 7), rows = [];
+  for (let m = first; m <= now.slice(0, 7); m = shiftMonth(m, 1)) { const day = m === now.slice(0, 7) ? now : m + '-31'; rows.push({ label: monthLabel(m), tick: monthLabel(m, m.endsWith('-01') || m === first ? { month: 'short', year: '2-digit' } : { month: 'short' }), cash: C.worthAt(of('cash'), day), invest: C.worthAt(of('invest'), day), put: C.putIn(st, day) || null, total: C.worthAt(all, day) }); }
+  const series = [{ k: 'total', label: 'Net worth', color: 'var(--ink)' }, { k: 'invest', label: 'Investments are worth', color: METRIC.invested }, { k: 'put', label: 'Put into investments', color: METRIC.invested, dash: true }, { k: 'cash', label: 'Cash', color: METRIC.savings }].filter((x) => rows.some((r) => r[x.k] !== null) && (x.k !== 'total' || known.length > 1));
+  const put = C.putIn(st, now);
+  return `<div class="page-title"><h1><span data-count="${total}" data-ck="networth">${money(total, true)}</span> <span class="h1-sub">${waiting.length ? 'so far' : 'is what you have'}</span></h1>
+      <p class="lede">Real balances only, never an estimate.${of('card').length ? '' : ' What you owe on a card is not counted yet.'}</p></div>
+    <div class="card"><h2>Over time</h2>${lines(rows, series)}<p class="muted small">Each line starts where your real numbers start, and grows from here as you import.${put ? ' The dashed line is money you moved in, not what it was worth.' : ''}</p></div>
+    <div class="grid g2 mt">${Object.entries(KINDS).filter(([k]) => of(k).length).map(([k, l]) => `<div class="card"><div class="card-head"><h2>${l}</h2><span class="muted num">${money(Math.abs(C.worthAt(of(k), now) || 0), true)}</span></div>${of(k).map(acctRow).join('')}</div>`).join('')}</div>${form}`;
+}
+function acctRow(a) {
+  const p = C.valueAt(a.points, today()), open = ui.acct === a.id, basis = p && a.basis?.[p.date], gain = basis ? p.v - basis : 0, before = p && C.valueAt(a.points, C.isoDay(new Date(Date.parse(p.date) - 29 * 864e5))), d = before ? p.v - before.v : 0;
+  return `<div class="bill ${open ? 'open' : ''}"><button class="bill-row" data-act="acct" data-id="${esc(a.id)}" aria-expanded="${open}"><span class="dot" style="background:${a.kind === 'invest' ? METRIC.invested : a.kind === 'cash' ? METRIC.savings : METRIC.spending}"></span>
+      <span class="bill-name"><b>${esc(a.name)}</b><br><span class="muted small">${p ? `As of ${dayLabel(p.date)}` : 'No value yet'}${Math.abs(d) >= 100 ? ` · ${d > 0 ? 'up' : 'down'} ${money(Math.abs(d), true)} in a month` : ''}${basis ? ` · ${gain >= 0 ? 'up' : 'down'} ${money(Math.abs(gain), true)} on what you paid` : ''}</span></span><span class="num"><b>${p ? money(p.v) : '–'}</b></span><span class="chev" aria-hidden="true"></span></button>
+    ${open ? `<div class="bill-more"><div class="toolbar"><input type="date" value="${today()}" max="${today()}" aria-label="Date"><input inputmode="decimal" placeholder="Value that day" aria-label="Value that day" style="width:130px"><button data-act="pointadd" data-id="${esc(a.id)}">Save value</button></div>
+      <ul class="list-rank small">${Object.keys(a.points).sort().reverse().slice(0, 6).map((k) => `<li><span>${dayLabel(k)}, ${k.slice(0, 4)}</span><span class="num">${money(a.points[k])} <button class="link" data-act="pointdel" data-id="${esc(a.id)}" data-k="${k}" aria-label="Remove the value for ${dayLabel(k)}">Remove</button></span></li>`).join('')}</ul>
+      <div class="bill-do"><label class="small">Name <input data-ch="acctname" data-id="${esc(a.id)}" value="${esc(a.name)}"></label><button class="link danger" data-act="acctdel" data-id="${esc(a.id)}">Remove account</button></div></div>` : ''}</div>`;
+}
+
+// ---------- goals & limits ----------
+const isIncome = (id) => C.groupOf(st, id)?.kind === 'income';
+// Until you change something, three everyday categories start at your six-month average.
+const targets = () => st.targets || ['s_going_out_drinks', 's_groceries', 's_dining'].filter(spec).map((id) => ({ id: 't-' + id, spec: id, per: 'month', rule: 'fixed', amt: Math.round(C.ruleAmount(fl.list, id, 'usual', today().slice(0, 7)) / 100) * 100 })).filter((t) => t.amt > 0);
+const STATES = { on: ['On track', 'ok'], ahead: ['Ahead', 'ok'], done: ['Reached', 'ok'], fast: ['Going fast', 'warn'], behind: ['Behind', 'warn'], over: ['Over', 'bad'], new: ['Just started', ''], open: ['No deadline', ''], nodata: ['Needs a balance', 'warn'] };
+const state = (k) => `<span class="state ${STATES[k][1]}">${STATES[k][0]}</span>`;
+const meter = (frac, color, tick) => `<div class="meter"><i style="width:${Math.min(100, Math.max(0, frac * 100))}%;background:${color}"></i>${tick ? `<b style="left:${tick * 100}%" title="Where today falls"></b>` : ''}</div>`;
+function goals() {
+  const list = targets(), limits = list.filter((t) => spec(t.spec) && !isIncome(t.spec)), earn = list.filter((t) => spec(t.spec) && isIncome(t.spec)), save = st.goals || [];
+  const section = (title, sub, kind, add, items) => `<section class="gl"><div class="card-head"><div><h2>${title}</h2><p class="muted small">${sub}</p></div><button data-act="${add}" data-kind="${kind}">+ Add</button></div>${items}</section>`;
+  const editing = (kind) => ui.tf && ui.tf.kind === kind && !ui.tf.id ? targetForm() : '';
+  return `<p class="lede">Limits for spending, goals for saving and earning. Everything here can be changed.</p>
+    ${section('Spending limits', st.targets ? 'The line on each bar shows where today falls.' : 'These start at your six-month average. Change any of them. The line on each bar shows where today falls.', 'limit', 'tnew', `${editing('limit')}<div class="grid g3">${limits.map(targetCard).join('')}</div>${limits.length || editing('limit') ? '' : '<p class="card muted">No limits yet.</p>'}`)}
+    ${section('Savings goals', 'A trip, a cushion, a car. Follow a real balance or keep your own count.', '', 'gnew', `${ui.gf && !ui.gf.id ? goalForm() : ''}<div class="grid g3">${save.map(goalCard).join('')}</div>${save.length || ui.gf ? '' : '<p class="card muted">No savings goals yet. Add one to see how you’re doing and when you’d get there.</p>'}`)}
+    ${section('Income goals', 'What you’d like to bring in.', 'earn', 'tnew', `${editing('earn')}<div class="grid g3">${earn.map(targetCard).join('')}</div>${earn.length || editing('earn') ? '' : '<p class="card muted">No income goals yet. Salary or Tips is a good place to start.</p>'}`)}`;
+}
+function targetCard(t) {
+  if (ui.tf?.id === t.id) return `<div class="wide">${targetForm()}</div>`;
+  const inc = isIncome(t.spec), r = C.targetStatus(fl.list, t, today(), inc), left = r.amt - r.used, year = t.per === 'year', ym = today().slice(0, 7);
+  const [y, m, d] = today().split('-').map(Number), days = new Date(y, m, 0).getDate() - d + 1;
+  const past = [5, 4, 3, 2, 1, 0].map((n) => { const k = shiftMonth(ym, -n); return [k, Math.max(0, C.specTotal(fl.list, t.spec, k))]; }), top = Math.max(1, ...past.map((p) => p[1]), year ? 0 : r.amt);
+  const line = inc ? (left > 0 ? `${money(left, true)} to go` : `${money(-left, true)} past it`) : left < 0 ? `${money(-left, true)} over` : `${money(left, true)} left${!year && days > 1 ? `, about ${money(left / days, true)} a day` : ''}`;
+  return `<div class="card tcard spot" style="--c:${colorOf(t.spec)}" data-flip="t-${t.id}"><div class="card-head"><b>${esc(spec(t.spec).name)}</b>${state(r.state)}</div>
+    <div class="tnum num"><span>${money(r.used, true)}</span> <span class="muted">of ${money(r.amt, true)}${year ? ' this year' : ''}</span></div>${meter(r.used / Math.max(1, r.amt), r.state === 'over' ? 'var(--bad)' : colorOf(t.spec), r.frac)}
+    <p class="small">${line}</p><div class="tfoot"><span class="tbars" role="img" aria-label="Last six months">${past.map(([k, v]) => `<i class="${!year && !inc && v > r.amt ? 'hi' : ''}" style="height:${Math.max(6, (v / top) * 100)}%" data-bub="${bub(`<div class="bub-head">${monthLabel(k)}</div><div class="bub-big">${money(v, true)}</div>`)}"></i>`).join('')}</span>
+      <span class="muted small">${year ? 'Yearly' : t.rule === 'fixed' ? '' : (inc ? C.EARN_RULES : C.LIMIT_RULES)[t.rule]}</span><button class="link" data-act="tedit" data-id="${t.id}">Change</button></div></div>`;
+}
+function targetForm() {
+  const f = ui.tf, inc = f.kind === 'earn', ym = today().slice(0, 7), rules = inc ? C.EARN_RULES : C.LIMIT_RULES;
+  const cats = st.specs.filter((x) => isIncome(x.id) === inc && (!x.archived || x.id === f.spec));
+  return `<div class="card tform"><div class="toolbar"><select data-ch="tf" data-k="spec" aria-label="Category"><option value="">Choose a category…</option>${cats.map((x) => `<option value="${x.id}"${x.id === f.spec ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+      <select data-ch="tf" data-k="per" aria-label="How often"><option value="month">each month</option><option value="year"${f.per === 'year' ? ' selected' : ''}>this year</option></select>
+      ${f.per === 'year' ? '' : `<select data-ch="tf" data-k="rule" aria-label="How much">${Object.entries(rules).map(([k, l]) => `<option value="${k}"${k === f.rule ? ' selected' : ''}>${l}${k !== 'fixed' && f.spec ? ` (${money(C.ruleAmount(fl.list, f.spec, k, ym, inc), true)})` : ''}</option>`).join('')}</select>`}
+      ${f.per === 'year' || f.rule === 'fixed' ? `<span class="quick">$<input data-ch="tf" data-k="amt" inputmode="decimal" value="${f.amt ? f.amt / 100 : ''}" placeholder="Amount" aria-label="Amount"></span>` : ''}
+      <button class="primary" data-act="tsave">Save</button><button data-act="tcancel">Cancel</button>${f.id ? '<button class="link danger" data-act="tdel">Remove</button>' : ''}</div>
+    ${f.per === 'month' && f.rule !== 'fixed' ? '<p class="muted small">This one updates by itself every month.</p>' : ''}</div>`;
+}
+const TRACKS = () => [['manual', 'I’ll keep count myself'], ...(st.accounts || []).filter((a) => a.kind !== 'card').map((a) => [a.id, `${a.name} balance`]), ['cash', 'All my cash'], ['invest', 'All my investments'], ['all', 'My net worth']];
+function goalCard(g) {
+  if (ui.gf?.id === g.id) return `<div class="wide">${goalForm()}</div>`;
+  const r = C.goalStatus(st, g, today()), when = (d) => `${monthLabel(d.slice(0, 7), { month: 'short', year: 'numeric' })}`;
+  const line = r.state === 'nodata' ? 'Add a balance on Net worth to start this one.' : r.state === 'done' ? 'You did it.' : [`${money(g.target - r.now, true)} to go`, g.by && `${money(r.perMonth, true)} a month gets you there by ${when(g.by)}`, r.finish ? `At your pace, ${when(r.finish)}` : r.state === 'new' ? 'A finish date shows after two weeks' : ''].filter(Boolean).join('. ') + '.';
+  return `<div class="card tcard spot" style="--c:var(--m-savings)" data-flip="g-${g.id}"><div class="card-head"><b>${esc(g.name)}</b>${state(r.state)}</div>
+    <div class="tnum num"><span>${money(r.now, true)}</span> <span class="muted">of ${money(g.target, true)}</span></div>${meter(r.frac, METRIC.savings)}<p class="small">${line}</p>
+    <div class="tfoot">${g.track === 'manual' ? `<span class="quick">$<input inputmode="decimal" placeholder="Add money" aria-label="Add money to ${esc(g.name)}"><button data-act="gmoney" data-id="${g.id}">Add</button></span>` : `<span class="muted small">Follows ${esc((TRACKS().find(([k]) => k === g.track)?.[1] || 'a removed account').replace(/^All my|^My/, (x) => x.toLowerCase()))}</span>`}<button class="link" data-act="gedit" data-id="${g.id}">Change</button></div></div>`;
+}
+function goalForm() {
+  const f = ui.gf;
+  return `<div class="card tform"><div class="toolbar"><input data-ch="gf" data-k="name" value="${esc(f.name)}" placeholder="What for? e.g. Spring trip" aria-label="Goal name"><span class="quick">$<input data-ch="gf" data-k="target" inputmode="decimal" value="${f.target ? f.target / 100 : ''}" placeholder="How much" aria-label="Target"></span>
+      <label>by <input type="date" data-ch="gf" data-k="by" value="${f.by || ''}" min="${today()}" aria-label="By when, optional"></label>
+      <select data-ch="gf" data-k="track" aria-label="What it follows">${TRACKS().map(([k, l]) => `<option value="${esc(k)}"${k === f.track ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
+      ${!f.id && f.track === 'manual' ? `<span class="quick">$<input data-ch="gf" data-k="saved" inputmode="decimal" value="${f.saved ? f.saved / 100 : ''}" placeholder="Saved so far" aria-label="Saved so far"></span>` : ''}
+      <button class="primary" data-act="gsave">Save</button><button data-act="gcancel">Cancel</button>${f.id ? '<button class="link danger" data-act="gdrop">Remove</button>' : ''}</div><p class="muted small">The date is optional.</p></div>`;
 }
 
 // ---------- transactions ----------
@@ -796,10 +917,11 @@ function settle(fields, label) {
 const needs = (d) => d.include && (!d.desc.trim() || (d.type !== 'inv' && !d.spec));
 function importPage() {
   if (ui.update) return updateReview();
-  if (!ui.drafts) return `<p class="lede">Bring in new transactions from Capital One.</p>${ui.flash ? `<p class="good">${ui.flash}</p>` : ''}
-    <label class="drop" style="display:block">Drop Capital One CSV files here, or <span style="color:var(--accent)">choose files</span>
+  if (ui.maps.length) return mapPage(ui.maps[0]);
+  if (!ui.drafts) return `<p class="lede">Drop in anything you download from a bank or broker. Ledger works out what it is.</p>${ui.flash ? `<p class="good hint">${esc(ui.flash)}</p>` : ''}
+    <label class="drop" style="display:block">Drop files here, or <span class="aslink">choose files</span>
       <input type="file" accept=".csv,.json" multiple hidden data-ch="files"></label>
-    <div class="card mt small muted"><b>Getting the files:</b> in Capital One, open each account (checking and credit card) → <b>View more transactions</b> / <b>Download transactions</b> → choose <b>CSV</b> and a date range that covers everything since your last import. Overlap is fine: anything already imported is skipped.</div>`;
+    ${ui.guide ? guideCard(ui.guide) : ''}${hintsCard()}${placesRow()}`;
   const left = ui.drafts.filter(needs).length, inc = ui.drafts.filter((d) => d.include).length;
   return `${descList()}<div class="head"><h1 class="h-mid">Review ${ui.drafts.length} new transactions</h1><span class="grow"></span>
       <span class="muted small" id="leftcount">${left ? `${left} need your input` : 'All set'}</span>
@@ -808,14 +930,60 @@ function importPage() {
     <div class="card" style="padding:6px 10px"><table class="review"><thead><tr><th></th><th>Date</th><th>Bank says</th><th style="width:28%">Description</th><th>Type</th><th>Category</th><th class="amt">Amount</th></tr></thead>
     <tbody>${ui.drafts.map((d, i) => draftRow(d, i)).join('')}</tbody></table></div>`;
 }
+// Places files come from. Steps use [Button] for a drawn button.
+const PLACES = {
+  cap: { name: 'Capital One', mark: 'C1', color: '#004879', steps: ['Sign in at capitalone.com and open one account: checking or a credit card.', 'Above the list of transactions, choose [View More] and then [Download Transactions].', 'Pick [CSV] and a date range that starts before your last import. Overlap is fine, repeats are skipped.', 'Choose [Export], then drop the file here. Do this once for each account.'], gives: 'New transactions, and for checking, your real balance on every day in the file.' },
+  sch: { name: 'Charles Schwab', mark: 'CS', color: '#0076a8', steps: ['Sign in at schwab.com and open [Accounts], then [Positions]. Pick one account.', 'Choose [Export] near the top right and save the CSV. This is what the account is worth today.', 'Now and then, also open [History], pick the longest date range, and choose [Export]. This is the money you moved in.', 'Drop the files here without renaming them. Do this once for each account.'], gives: 'What your investments are worth, and how much you have put in.' },
+  one: { name: 'OnePay', mark: '1P', color: '#4527a0', steps: ['OnePay has no download I know of, so just open the app and read your balance.', 'Type it below. Add purchases yourself on the Transactions page.'], gives: 'Your OnePay balance for Net worth.', type: ['onepay', 'OnePay', 'cash'] },
+  other: { name: 'Another place', mark: '+', color: '', steps: ['Find the page that lists your transactions and look for [Download] or [Export].', 'Choose [CSV]. Not PDF, Excel or QuickBooks.', 'Drop it here. The first time, you will be asked which column is which. After that Ledger remembers.'], gives: 'Transactions from any bank or card.' },
+};
+const place = (k) => PLACES[k] || { ...PLACES.other, name: k, mark: k.slice(0, 2).toUpperCase(), color: 'var(--accent)' };
+const ago = (d) => { const n = Math.round((Date.parse(today()) - Date.parse(d)) / 864e5); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : n < 45 ? `${n} days ago` : monthLabel(d.slice(0, 7)); };
+const mark = (p) => `<span class="mark" style="${p.color ? `background:${p.color};color:#fff` : ''}" aria-hidden="true">${esc(p.mark)}</span>`;
+const typeBalance = ([id, name, kind], label = 'Balance today') => `<span class="quick">$<input inputmode="decimal" placeholder="0.00" aria-label="${esc(`${label}, ${name}`)}"><button data-act="balsave" data-id="${id}" data-name="${esc(name)}" data-kind="${kind}">Save</button></span>`;
+function guideCard(k) {
+  const p = place(k);
+  return `<div class="card guide mt"><div class="card-head"><h2>${mark(p)}${esc(p.name)}</h2><button class="link" data-act="guide" data-k="">Close</button></div>
+    <ol>${p.steps.map((x) => `<li>${esc(x).replace(/\[(.+?)\]/g, '<span class="drawn">$1</span>')}</li>`).join('')}</ol>
+    ${p.type ? `<p>${typeBalance(p.type)}</p>` : ''}<p class="muted small">You get: ${p.gives} The buttons above are drawings, so the wording on the real site may differ a little.</p></div>`;
+}
+// What would make Ledger more complete right now.
+function hintsCard() {
+  const at = st.places || {}, acc = st.accounts || [], old = (d, n) => !d || (Date.parse(today()) - Date.parse(d)) / 864e5 > n, latest = (l) => l.map((a) => C.valueAt(a.points, '9')?.date || '').sort().pop() || '';
+  const open = (k, l = 'Show me how') => `<button data-act="guide" data-k="${k}">${l}</button>`, out = [];
+  if (old(at.cap, 14)) out.push([at.cap ? `Capital One was last imported ${ago(at.cap)}.` : 'Your Capital One checking and card transactions.', open('cap')]);
+  if (at.cap && !acc.some((a) => a.id.startsWith('cap-'))) out.push(['Your checking balance. Import the checking file again: its transactions are skipped, but its balances fill in Net worth.', open('cap')]);
+  if (old(latest(acc.filter((a) => a.kind === 'card')), 30)) out.push(['What you owe on your credit card right now. The download does not say.', typeBalance([acc.find((a) => a.kind === 'card')?.id || 'card', 'Credit card', 'card'], 'Owed today')]);
+  if (old(latest(acc.filter((a) => a.id.startsWith('sch-'))), 30)) out.push([at.sch ? 'Your Schwab values are over a month old.' : 'What your investments are worth.', open('sch')]);
+  if (old(latest(acc.filter((a) => a.id === 'onepay')), 30)) out.push(['Your OnePay balance, if you keep money there.', typeBalance(PLACES.one.type)]);
+  return `<div class="card mt"><h2>${out.length ? 'Worth bringing in' : 'You are up to date'}</h2>${out.map(([t, b]) => `<div class="ask-row"><span>${t}</span>${b}</div>`).join('')}
+    <p class="muted small" style="margin-bottom:0">Anything else that holds money, such as a savings account, a retirement plan at work or an HSA, can be added on <a href="#networth">Net worth</a>.</p></div>`;
+}
+function placesRow() {
+  const at = st.places || {}, used = Object.keys(at).sort((a, b) => at[b].localeCompare(at[a])), rest = Object.keys(PLACES).filter((k) => !used.includes(k));
+  const b = (k, sub) => `<button class="place ${ui.guide === k ? 'on' : ''}" data-act="guide" data-k="${esc(k)}">${mark(place(k))}<span><b>${esc(place(k).name)}</b><br><span class="muted small">${sub}</span></span></button>`;
+  return `<div class="places">${used.length ? `<h3>Places you’ve used</h3><div>${used.map((k) => b(k, `Last import ${ago(at[k])}`)).join('')}</div>` : ''}<h3>${used.length ? 'More places' : 'Where is your money?'}</h3><div>${rest.map((k) => b(k, 'See how')).join('')}</div></div>`;
+}
+// First file from a new place: name it and say which column is which.
+function mapPage(m) {
+  const f = m.guess, two = f.amt < 0, sel = (k, none) => `<select data-ch="mapcol" data-k="${k}" aria-label="${k}"><option value="-1">${none}</option>${m.head.map((h, i) => `<option value="${i}"${f[k] === i ? ' selected' : ''}>${esc(h || `Column ${i + 1}`)}</option>`).join('')}</select>`;
+  const rows = f.date >= 0 && f.desc >= 0 && (f.amt >= 0 || (f.out >= 0 && f.in >= 0)) ? C.readRows(m.body, { ...f, name: f.name || 'x' }) : [];
+  return `<div class="head"><h1 class="h-mid">A new kind of file</h1><span class="grow"></span><button data-act="mapcancel">Skip this file</button><button class="primary" data-act="mapsave" ${rows.length && f.name.trim() ? '' : 'disabled'}>Continue</button></div>
+    <p class="muted">Tell Ledger about <b>${esc(m.fileName)}</b> once, and it will know this place from now on.</p>
+    <div class="grid g2"><div class="card mapform"><label>Where is it from? <input data-in="mapname" value="${esc(f.name)}" placeholder="e.g. Chase"></label>
+      <label>Date ${sel('date', 'Choose…')}</label><label>What it was ${sel('desc', 'Choose…')}</label><label>Amount ${sel('amt', 'In two columns')}</label>
+      ${two ? `<label>Money out ${sel('out', 'Choose…')}</label><label>Money in ${sel('in', 'Choose…')}</label>` : `<label class="cmpbox"><input type="checkbox" data-ch="mapflip" ${f.flip ? 'checked' : ''}> Purchases are shown as positive amounts</label>`}</div>
+    <div class="card"><h2>${rows.length ? 'Does this look right?' : 'Preview'}</h2>${rows.length ? `<ul class="list-rank">${rows.slice(0, 6).map((r) => `<li><span>${dayLabel(r.date)}, ${r.date.slice(0, 4)} · ${esc(r.raw)}</span><span class="num ${r.dir === 'in' ? 'good' : ''}">${r.dir === 'in' ? '+' : '−'}${money(r.amt)}</span></li>`).join('')}</ul><p class="muted small">Money in should be green with a plus.</p>` : '<p class="muted small">Pick the date, description and amount columns to see your transactions here.</p>'}</div></div>`;
+}
 // A Ledger update file: transactions and matches prepared outside the app, shown before anything changes.
 function updateReview() {
   const u = ui.update, has = new Set(st.txns.map((t) => t.id)), name = (id) => { const t = st.txns.find((x) => x.id === id) || u.add?.find((x) => x.id === id); return t ? `${esc(t.desc)}, ${dayLabel(t.date)}` : 'missing'; };
   const add = (u.add || []).filter((t) => !has.has(t.id)), match = (u.match || []).filter((m) => { const b = st.txns.find((t) => t.id === m.back); return C.canMatch(b, m); });
   return `<div class="head"><h1 class="h-mid">Review this update</h1><span class="grow"></span><button data-act="updcancel">Cancel</button><button class="primary" data-act="updgo">Apply update</button></div>
     <p class="muted">${esc(u.note || '')} You can undo it afterwards.</p><div class="grid g2">
-    <div class="card"><h2>${add.length} new transactions</h2><ul class="list-rank">${add.map((t) => `<li><span>${dayLabel(t.date)}, ${t.date.slice(0, 4)} · ${esc(t.desc)} <span class="muted small">${t.type === 'inv' ? 'Invested' : esc(spec(t.spec)?.name)}</span></span><span class="num">${money(t.amt)}</span></li>`).join('') || '<li class="muted">None, or already added.</li>'}</ul></div>
-    <div class="card"><h2>${match.length} repayments matched</h2><ul class="list-rank">${match.map((m) => `<li><span>${name(m.back)} <span class="muted">→ ${m.links.map((l) => name(l.id)).join(' and ')}</span></span><span class="num">${money(st.txns.find((t) => t.id === m.back).amt)}</span></li>`).join('') || '<li class="muted">None, or already matched.</li>'}</ul></div></div>`;
+    ${add.length || !u.accounts ? `<div class="card"><h2>${add.length} new transactions</h2><ul class="list-rank">${add.map((t) => `<li><span>${dayLabel(t.date)}, ${t.date.slice(0, 4)} · ${esc(t.desc)} <span class="muted small">${t.type === 'inv' ? 'Invested' : esc(spec(t.spec)?.name)}</span></span><span class="num">${money(t.amt)}</span></li>`).join('') || '<li class="muted">None, or already added.</li>'}</ul></div>` : ''}
+    ${match.length || !u.accounts ? `<div class="card"><h2>${match.length} repayments matched</h2><ul class="list-rank">${match.map((m) => `<li><span>${name(m.back)} <span class="muted">→ ${m.links.map((l) => name(l.id)).join(' and ')}</span></span><span class="num">${money(st.txns.find((t) => t.id === m.back).amt)}</span></li>`).join('') || '<li class="muted">None, or already matched.</li>'}</ul></div>` : ''}
+    ${u.accounts ? `<div class="card"><h2>Account values</h2><ul class="list-rank">${u.accounts.map((a) => { const p = C.valueAt(a.points || {}, '9'); return `<li><span>${esc(a.name)} <span class="muted small">${p ? `as of ${dayLabel(p.date)}, ${Object.keys(a.points).length} real balance${Object.keys(a.points).length > 1 ? 's' : ''}` : ''}</span></span><span class="num">${p ? money(p.v) : ''}</span></li>`; }).join('')}</ul></div>` : ''}</div>`;
 }
 function draftRow(d, i) {
   const mean = d.desc && C.didYouMean(d.desc, C.knownDescs(st));
@@ -829,14 +997,20 @@ function draftRow(d, i) {
 }
 async function readFiles(files) {
   const seen = new Set([...st.seen, ...(ui.drafts || []).map((d) => d.key), ...ui.skipKeys]);
-  const drafts = ui.drafts || []; let skipped = 0; const errors = [];
+  const drafts = ui.drafts || [], errors = [], news = []; let skipped = 0, bank = false;
   for (const f of files) {
     if (/\.json$/i.test(f.name)) {
       let u = null; try { u = JSON.parse(await f.text()); } catch { /* reported below */ }
       if (u?.ledgerUpdate === 1) { ui.update = u; ui.flash = ''; return render(); }
       errors.push(`${f.name}: not a Ledger update file. To bring back a backup, use Settings.`); continue;
     }
-    let rows; try { rows = C.parseBankCsv(await f.text()); } catch (e) { errors.push(`${f.name}: ${e.message}`); continue; }
+    let file; const text = await f.text(); try { file = C.readCsv(text, f.name, st.formats || {}); } catch (e) { errors.push(`${f.name}: ${e.message}`); continue; }
+    if (file.kind === 'unknown') { ui.maps.push({ ...file, text, fileName: f.name }); continue; }
+    if (file.kind === 'positions') { const a = C.account(st, file.id, file.name, 'invest'); a.points[file.date] = file.v; a.basis[file.date] = file.basis; news.push(`${a.name} is worth ${money(file.v, true)}`); }
+    if (file.kind === 'moves') { const a = C.account(st, file.id, file.name, 'invest'); Object.assign(a, { moves: { ...a.moves, ...file.moves }, until: file.until > (a.until || '') ? file.until : a.until }); news.push(`${a.name}: read ${Object.keys(file.moves).length} transfers`); }
+    if (file.kind !== 'txns') { (st.places ||= {}).sch = today(); continue; }
+    if (file.balances) { const a = C.account(st, file.balances.id, file.balances.name, 'cash'), n = Object.keys(a.points).length; Object.assign(a.points, file.balances.points); if (Object.keys(a.points).length > n) news.push(`${a.name}: read ${Object.keys(file.balances.points).length} daily balances`); }
+    const { rows } = file; bank = true; ui.used.add(file.place);
     C.importKeys(rows).forEach((key, i) => {
       if (seen.has(key)) { skipped++; return; }
       seen.add(key);
@@ -848,11 +1022,12 @@ async function readFiles(files) {
   drafts.sort((a, b) => a.date.localeCompare(b.date));
   ui.skipped += skipped; ui.flash = '';
   if (errors.length) alert(errors.join('\n'));
-  if (!drafts.length && !skipped) return render();
-  if (!drafts.length) { ui.drafts = null; ui.flash = `Nothing new: all ${skipped} rows were already imported or were card payments.`; markSkipped(); return render(); }
+  if (news.length) { ui.flash = news.join('. ') + '.'; if (drafts.length) ui.drafts = drafts; commit(news.length > 1 ? `Updated ${news.length} accounts` : news[0]); }
+  if (!drafts.length && !bank) return render();
+  if (!drafts.length) { ui.drafts = null; ui.flash = `${news.length ? ui.flash + ' ' : ''}No new transactions: all ${skipped} were already imported or were card payments.`; stampPlaces(); st.seen.push(...ui.skipKeys); ui.skipKeys = []; save(); return render(); }
   ui.drafts = drafts; render();
 }
-function markSkipped() { if (ui.skipKeys.length) { st.seen.push(...ui.skipKeys); ui.skipKeys = []; save(); } }
+function stampPlaces() { for (const k of ui.used) (st.places ||= {})[k] = today(); ui.used.clear(); }
 function refreshImportHead() {
   const left = ui.drafts.filter(needs).length; const b = $('#impsave');
   b.disabled = !!left; b.textContent = `Save ${ui.drafts.filter((d) => d.include).length}`;
@@ -867,7 +1042,7 @@ function saveImport() {
     const t = { id: C.newId('t'), date: d.date, desc: d.desc.trim(), type: d.type, spec: d.type === 'inv' || d.spec === 'none' ? null : d.spec, amt: d.amt, raw: d.row.raw, acct: d.row.acct };
     st.txns.push(t); C.learn(st, d.row, t); n++;
   }
-  st.seen.push(...ui.skipKeys); ui.skipKeys = [];
+  st.seen.push(...ui.skipKeys); ui.skipKeys = []; stampPlaces();
   ui.drafts = null; ui.skipped = 0; ui.flash = `Saved ${n} transactions.`;
   commit(`Imported ${n} transactions`);
 }
@@ -932,8 +1107,9 @@ function settings() {
     <div class="card"><h2>Menu</h2><p class="muted small">Drag to reorder within a group. Untick a page to hide it from both menus.</p>
       ${MENU_GROUPS.map((g) => `<h3 class="menu-h">${g}</h3><div>${pages().filter((p) => p.group === g).map((p, i, l) => `<div class="page-row" data-row="page:${p.id}" data-flip="pg-${p.id}">${grip(p.name)}${p.icon}<label><input type="checkbox" data-ch="pshow" data-p="${p.id}" ${p.off ? '' : 'checked'} ${p.id === 'settings' ? 'disabled' : ''}> ${esc(p.name)}</label>
         <span><button class="link" data-act="pmove" data-p="${p.id}" data-n="-1" ${i ? '' : 'disabled'} aria-label="Move ${esc(p.name)} up">↑</button> <button class="link" data-act="pmove" data-p="${p.id}" data-n="1" ${i < l.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(p.name)} down">↓</button></span></div>`).join('')}</div>`).join('')}</div>
-    <div class="card"><h2>Colors</h2><div class="swatches">${Object.entries(SCHEMES).map(([k, s]) => `<button class="swatch ${k === st.settings.scheme ? 'on' : ''}" data-act="scheme" data-k="${k}">${[s.wash, ...s.colors, s.accent].map((c) => `<span style="background:${c}"></span>`).join('')} ${s.name}</button>`).join('')}</div>
-      <p class="muted small">Light or dark follows your Mac. Change any single color on the Categories page.</p></div>
+    <div class="stack"><div class="card"><h2>Font</h2><div class="fontpick">${Object.entries(FONTS).map(([k, [n, text, head]]) => `<button class="${k === (st.settings.font || 'bricolage') ? 'on' : ''}" data-act="font" data-k="${k}"><b style='font-family:${head}'>${n} $1,204</b><span style='font-family:${text}'>Groceries, dining, rent</span></button>`).join('')}</div></div>
+    <div class="card"><h2>Colors</h2><div class="swatches">${Object.entries(SCHEMES).map(([k, s]) => `<button class="swatch ${k === st.settings.scheme ? 'on' : ''}" data-act="scheme" data-k="${k}"><span class="sw-page" style="background:${s.wash}" aria-hidden="true"><i style="background:${s.side}"></i>${[...s.colors, s.more[0]].map((c, i) => `<b style="background:${c};height:${[70, 45, 58, 34][i]}%"></b>`).join('')}</span>${s.name}</button>`).join('')}</div>
+      <p class="muted small">Light or dark follows your Mac. Change any single color on the Categories page.</p></div></div>
   </div>`;
 }
 
@@ -969,6 +1145,47 @@ const acts = {
     Promise.all(rows.map((r) => r.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(-24px)' }], { duration: 220, easing: 'ease-in', fill: 'forwards' }).finished)).then(done);
   },
   undo,
+  guide: (el) => { ui.guide = ui.guide === el.dataset.k ? '' : el.dataset.k; render(); $('.guide')?.scrollIntoView({ block: 'center', behavior: M.still() ? 'auto' : 'smooth' }); },
+  balsave: (el) => {
+    const v = cents(el.previousElementSibling.value), { id, name, kind } = el.dataset; if (!Number.isFinite(v)) return el.previousElementSibling.classList.add('invalid');
+    const a = C.account(st, id, name, kind); a.points[today()] = v; if (id === 'onepay') (st.places ||= {}).one = today(); commit(`Saved ${a.name}: ${money(v)}`);
+  },
+  mapcancel: () => { ui.maps.shift(); render(); },
+  mapsave: async () => { const m = ui.maps.shift(); (st.formats ||= {})[m.sig] = { ...m.guess, name: m.guess.name.trim() }; commit(); await readFiles([new File([m.text], m.fileName)]); },
+  acct: (el) => { ui.acct = ui.acct === el.dataset.id ? '' : el.dataset.id; render(); },
+  acctadd: () => {
+    const name = $('#na-name').value.trim(), v = cents($('#na-v').value); $('#na-name').classList.toggle('invalid', !name); $('#na-v').classList.toggle('invalid', !Number.isFinite(v)); if (!name || !Number.isFinite(v)) return;
+    C.account(st, C.newId('a'), name, $('#na-kind').value).points[today()] = v; commit(`Added ${name}`);
+  },
+  acctdel: (el) => { const a = st.accounts.find((x) => x.id === el.dataset.id); st.accounts = st.accounts.filter((x) => x !== a); commit(`Removed ${a.name}`); },
+  pointadd: (el) => {
+    const [d, v] = [...el.parentElement.querySelectorAll('input')], n = cents(v.value); v.classList.toggle('invalid', !Number.isFinite(n)); d.classList.toggle('invalid', !d.value || d.value > today()); if (!Number.isFinite(n) || !d.value || d.value > today()) return;
+    const a = st.accounts.find((x) => x.id === el.dataset.id); a.points[d.value] = n; commit(`Saved ${a.name} for ${dayLabel(d.value)}`);
+  },
+  pointdel: (el) => { const a = st.accounts.find((x) => x.id === el.dataset.id); delete a.points[el.dataset.k]; commit(`Removed the value for ${dayLabel(el.dataset.k)}`); },
+  tnew: (el) => { ui.tf = { id: '', kind: el.dataset.kind, spec: '', per: 'month', rule: 'fixed', amt: 0 }; ui.gf = null; render(); $('.tform select').focus(); },
+  tedit: (el) => { const t = targets().find((x) => x.id === el.dataset.id); ui.tf = { ...t, kind: isIncome(t.spec) ? 'earn' : 'limit' }; ui.gf = null; render(); },
+  tcancel: () => { ui.tf = null; render(); },
+  tsave: () => {
+    const { kind, ...t } = ui.tf; if (t.per === 'year') t.rule = 'fixed';
+    const bad = !t.spec ? 'spec' : t.rule === 'fixed' && !(t.amt > 0) ? 'amt' : ''; if (bad) return $(`.tform [data-k=${bad}]`).classList.add('invalid');
+    const list = targets(), i = list.findIndex((x) => x.id === t.id); if (i >= 0) list[i] = t; else list.push({ ...t, id: C.newId('t') });
+    st.targets = list; ui.tf = null; commit(`Saved ${spec(t.spec).name}`);
+  },
+  tdel: () => { const { id, spec: x } = ui.tf; st.targets = targets().filter((t) => t.id !== id); ui.tf = null; commit(`Removed ${spec(x).name}`); },
+  gnew: () => { ui.gf = { id: '', name: '', target: 0, by: '', track: 'manual', saved: 0 }; ui.tf = null; render(); $('.tform input').focus(); },
+  gedit: (el) => { ui.gf = { ...st.goals.find((x) => x.id === el.dataset.id) }; ui.tf = null; render(); },
+  gcancel: () => { ui.gf = null; render(); },
+  gsave: () => {
+    const { saved, ...g } = ui.gf, bad = !g.name ? 'name' : !(g.target > 0) ? 'target' : ''; if (bad) return $(`.tform [data-k=${bad}]`).classList.add('invalid');
+    const old = (st.goals ||= []).find((x) => x.id === g.id), now = today();
+    if (!old && saved > 0) g.adds = [{ date: now, amt: saved }];
+    if (!old || old.track !== g.track) g.start = { date: now, v: C.goalValue(st, g, now) || 0 }; // a new thing to follow starts its pace over
+    if (old) Object.assign(old, g); else st.goals.push({ ...g, id: C.newId('g') });
+    ui.gf = null; commit(`Saved ${g.name}`);
+  },
+  gdrop: () => { const { id, name } = ui.gf; st.goals = st.goals.filter((x) => x.id !== id); ui.gf = null; commit(`Removed ${name}`); },
+  gmoney: (el) => { const i = el.previousElementSibling, v = cents(i.value); if (!v) return i.classList.add('invalid'); const g = st.goals.find((x) => x.id === el.dataset.id); (g.adds ||= []).push({ date: today(), amt: v }); commit(`Added ${money(v)} to ${g.name}`); },
   gopage: () => $('#pages').hidePopover(),
   view: (el) => { ui.view = el.dataset.v; localStorage.setItem('ledger.view', ui.view); render(); },
   billopen: (el) => { ui.billOpen = ui.billOpen === el.dataset.d ? '' : el.dataset.d; render(); },
@@ -998,11 +1215,11 @@ const acts = {
   updgo: () => {
     try {
       const n = C.applyUpdate(st, ui.update); ui.update = null;
-      ui.flash = `Added ${n.added} transactions and matched ${n.matched} repayments.`; commit('Applied the update');
+      ui.flash = [n.added && `Added ${n.added} transactions.`, n.matched && `Matched ${n.matched} repayments.`, n.accounts && `Filled in ${n.accounts} accounts on Net worth.`].filter(Boolean).join(' ') || 'Nothing new in that file.'; commit('Applied the update');
     } catch (e) { st = structuredClone(last); ui.update = null; toast(e.message); render(); }
   },
   usemean: (el) => { $('#txform [name=desc]').value = el.dataset.v; ui.hint = null; saveForm(); },
-  impcancel: () => { ui.drafts = null; ui.skipped = 0; ui.skipKeys = []; render(); },
+  impcancel: () => { ui.drafts = null; ui.skipped = 0; ui.skipKeys = []; ui.used.clear(); render(); },
   impsave: saveImport,
   dmean: (el) => { const i = +el.closest('tr').dataset.i; ui.drafts[i].desc = el.dataset.v; render(); },
   sadd: (el) => {
@@ -1023,7 +1240,7 @@ const acts = {
     const id = el.dataset.s, to = $('#moveto').value; if (!to) return alert('Pick where its transactions should go.');
     for (const t of st.txns) if (t.spec === id) t.spec = to;
     for (const r of Object.values(st.rules)) if (r.spec === id) r.spec = to;
-    const { name } = spec(id); st.specs = st.specs.filter((s) => s.id !== id); ui.deleting = null; commit(`Deleted “${name}”`);
+    const { name } = spec(id); st.specs = st.specs.filter((s) => s.id !== id); if (st.targets) st.targets = st.targets.filter((t) => t.spec !== id); ui.deleting = null; commit(`Deleted “${name}”`);
   },
   sdelno: () => { ui.deleting = null; render(); },
   gadd: () => {
@@ -1051,6 +1268,7 @@ const acts = {
     st.ask[d] = ids; commit();
   },
   askdel: (el) => { delete st.ask[el.dataset.d]; commit(); },
+  font: (el) => { st.settings.font = el.dataset.k; applyScheme(); commit(); },
   scheme: (el) => {
     const s = SCHEMES[el.dataset.k]; st.settings.scheme = el.dataset.k;
     ['income', 'necessary', 'nonessential'].forEach((k, i) => st.groups.filter((g) => g.kind === k).forEach((g) => { g.color = s.colors[i]; }));
@@ -1073,6 +1291,11 @@ const changes = {
   compare: (el) => { ui.compare = el.checked; render(); },
   cmpto: (el) => { ui.cmpTo = el.value; render(); },
   details: (el) => { ui.details = el.checked; render(); },
+  mapcol: (el) => { ui.maps[0].guess[el.dataset.k] = +el.value; render(); },
+  mapflip: (el) => { ui.maps[0].guess.flip = el.checked; render(); },
+  acctname: (el) => { const v = el.value.trim(); if (v) st.accounts.find((a) => a.id === el.dataset.id).name = v; commit(); },
+  tf: (el) => { const k = el.dataset.k; ui.tf[k] = k === 'amt' ? cents(el.value) || 0 : el.value; if (k !== 'amt') render(); }, // typing never redraws the form
+  gf: (el) => { const k = el.dataset.k; ui.gf[k] = k === 'target' || k === 'saved' ? cents(el.value) || 0 : el.value.trim(); if (k === 'track') render(); },
   pshow: (el) => { const { order = [], hidden = [] } = st.settings.pages || {}; st.settings.pages = { order, hidden: el.checked ? hidden.filter((x) => x !== el.dataset.p) : [...hidden, el.dataset.p] }; commit(); },
   fullSpan: (el) => { ui.fullSpan = el.checked; render(); },
   mpick: (el) => {
@@ -1126,6 +1349,7 @@ function fillSimilar(d) {
   for (const o of ui.drafts) if (o !== d && !o.desc && C.merchantKey(o.row.raw) === k) Object.assign(o, { desc: d.desc, spec: o.type === d.type ? d.spec : o.spec, note: '' });
 }
 const inputs = {
+  mapname: (el) => { ui.maps[0].guess.name = el.value; const b = $('[data-act=mapsave]'); b.disabled = !el.value.trim() || !$('.list-rank'); },
   mq: (el) => { ui.match.q = el.value; $('#mlist').innerHTML = matchList(); },
   q: (el) => { ui.q = el.value; ui.limit = 250; $('#txlist').innerHTML = txRows(); },
   rq: (el) => { ui.rq = el.value; $('#retag').innerHTML = retagHtml(); },

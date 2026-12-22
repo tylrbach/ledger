@@ -31,6 +31,11 @@ export function defaultState() {
     ask: { Uber: [id('Going Out (Drinks)'), id('Travel / Vacation'), id('Transportation')] },
     bankRules: [], // your own import rules: {match, desc, note}, matched against the bank's text
     bills: {}, // description -> 'bill' | 'sub' | 'no', your answer to "is this a bill?"
+    accounts: [], // {id, name, kind: 'cash'|'invest'|'card', points {date: cents}, basis {date: cents}, moves {date: cents put in}}; card points are what you owe
+    places: {}, // where imports came from -> date of the last one
+    formats: {}, // header line -> how to read that file
+    goals: [], // {id, name, target, by, track, start {date, v}, adds [{date, amt}]}
+    // targets: spending limits and income goals {id, spec, per, rule, amt}; missing until you change the starting set
     seen: [], // import keys already handled
   };
 }
@@ -68,7 +73,7 @@ export function parseCsv(text) {
 // Capital One checking or credit-card export -> normalized rows
 export function parseBankCsv(text) {
   const rows = parseCsv(text.replace(/^\uFEFF/, ''));
-  const h = rows[0].map((x) => x.trim());
+  const h = (rows[0] || []).map((x) => x.trim());
   const col = (n) => h.indexOf(n);
   if (col('Transaction Description') >= 0 && col('Transaction Type') >= 0) {
     return rows.slice(1).map((r) => {
@@ -85,6 +90,51 @@ export function parseBankCsv(text) {
     });
   }
   throw new Error('This file is not a Capital One checking or credit card export.');
+}
+
+// Any date a bank is likely to write -> 'YYYY-MM-DD', or '' if it is not one.
+export function toDate(s) {
+  const t = String(s).trim(); let m = t.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/), y, mo, d;
+  if (m) [, y, mo, d] = m; else if ((m = t.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4}|\d{2})\b/))) { [, mo, d, y] = m; if (y.length === 2) y = '20' + y; }
+  else if (/[a-z]{3}/i.test(t) && /\d{4}/.test(t) && !Number.isNaN(Date.parse(t))) return isoDay(new Date(t)); else return '';
+  return +mo >= 1 && +mo <= 12 && +d >= 1 && +d <= 31 ? `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}` : '';
+}
+// Works out what a dropped file is: {kind: 'txns', place, rows, balances?} | 'positions' | 'moves' | 'unknown' (needs its columns named once).
+export function readCsv(text, fileName, formats = {}) {
+  const all = parseCsv(text.replace(/^\uFEFF/, '')); if (!all.length) throw new Error('This file is empty.');
+  const h = all[0].map((x) => x.trim()), title = h[0].match(/^Positions for account (.+?) \.\.\.(\d+) .*?(\d{4})\/(\d\d)\/(\d\d)/);
+  if (title) { // Schwab positions: what the account is worth today
+    const head = all[1].map((x) => x.trim()), col = (n) => head.findIndex((x) => x.startsWith(n)), total = all.find((r) => /^(Positions|Account) Total/.test(r[0]));
+    if (!total) throw new Error('This Schwab file has no total line, so nothing was read.');
+    return { kind: 'positions', id: 'sch-' + title[2], name: title[1], date: title.slice(3).join('-'), v: toCents(total[col('Mkt Val')]), basis: toCents(total[col('Cost Basis')]) };
+  }
+  if (h.includes('Action') && h.includes('Fees & Comm')) { // Schwab history: only money moved in or out from outside
+    const n = fileName.match(/^(.+?)_X+(\d+)_Transactions/); if (!n) throw new Error('Keep the file name Schwab gave it, because that is the only place the account is named.');
+    const moves = {}, c = (x) => h.indexOf(x);
+    for (const r of all.slice(1)) if (/^(MoneyLink|Wire|Funds Received|Journal)/.test(r[c('Action')])) { const d = toDate(r[c('Date')]); if (d) moves[d] = (moves[d] || 0) + toCents(r[c('Amount')]); }
+    return { kind: 'moves', id: 'sch-' + n[2], name: n[1].replaceAll('_', ' '), moves, until: toDate(all[1]?.[0] || '') };
+  }
+  if (h.includes('Transaction Description') || h.includes('Card No.')) {
+    const rows = parseBankCsv(text), out = { kind: 'txns', place: 'cap', rows }, b = h.indexOf('Balance');
+    if (b >= 0 && rows.length) { // the day's last balance: the first line of a day when newest comes first
+      const newest = rows[0].date >= rows[rows.length - 1].date, points = {}, list = rows.map((r, i) => [r.date, toCents(all[i + 1][b])]);
+      for (const [d, v] of newest ? list.reverse() : list) points[d] = v;
+      const last4 = all[1][h.indexOf('Account Number')]?.slice(-4) || '';
+      out.balances = { id: 'cap-' + last4, name: 'Checking', points };
+    } else if (rows.length) out.card = true;
+    return out;
+  }
+  const at = all.findIndex((r) => r.filter((x) => /date|amount|description|debit|credit|payee|memo/i.test(x)).length >= 2), start = Math.max(0, at), head = all[start].map((x) => x.trim()), sig = head.join('|'), f = formats[sig];
+  if (f) return { kind: 'txns', place: f.name, rows: readRows(all.slice(start + 1), f) };
+  const find = (re) => head.findIndex((x) => re.test(x));
+  return { kind: 'unknown', sig, head, body: all.slice(start + 1), guess: { name: '', date: find(/date/i), desc: find(/desc|payee|merchant|name|memo/i), amt: find(/amount|value/i), out: find(/debit|withdraw|money out|paid out/i), in: find(/credit|deposit|money in|paid in/i), flip: false } };
+}
+// f: column numbers for date, desc and either amt or out/in; flip when purchases are written as positive amounts.
+export function readRows(body, f) {
+  return body.map((r) => {
+    const date = toDate(r[f.date] ?? ''), paid = f.amt >= 0 ? toCents(r[f.amt]) * (f.flip ? -1 : 1) : Math.abs(toCents(r[f.in] ?? '')) - Math.abs(toCents(r[f.out] ?? ''));
+    return { acct: 'x-' + slug(f.name).slice(2), date, raw: (r[f.desc] ?? '').trim(), amt: Math.abs(paid), dir: paid > 0 ? 'in' : 'out', cat: '' };
+  }).filter((r) => r.date && r.amt);
 }
 
 // Stable key per bank row; the counter keeps identical same-day charges distinct.
@@ -292,8 +342,72 @@ export function applyUpdate(st, u) {
     if (!canMatch(b, m) || !m.links.every((l) => has.has(l.id) && l.amt > 0)) { n.skipped++; continue; }
     b.links = m.links; b.spec = null; n.matched++;
   }
+  for (const a of u.accounts || []) { const t = account(st, a.id, a.name, a.kind); for (const k of ['points', 'basis', 'moves']) t[k] = { ...a[k], ...t[k] }; if (a.until) t.until = a.until; n.accounts = (n.accounts || 0) + 1; }
+  for (const [k, d] of Object.entries(u.places || {})) if (((st.places ||= {})[k] || '') < d) st.places[k] = d;
   for (const r of u.bankRules || []) if (!(st.bankRules ||= []).some((x) => x.match === r.match)) { st.bankRules.push(r); n.rules++; }
   return n;
+}
+
+// ---------- net worth ----------
+export function account(st, id, name, kind) {
+  let a = (st.accounts ||= []).find((x) => x.id === id);
+  if (!a) st.accounts.push((a = { id, name, kind, points: {}, basis: {}, moves: {} }));
+  return a;
+}
+// The last real value on or before a day: {date, v} or null. Never estimated.
+export function valueAt(points, day) {
+  let best = ''; for (const d in points) if (d <= day && d > best) best = d;
+  return best ? { date: best, v: points[best] } : null;
+}
+// Total of the accounts that have any value. null while one of them has none yet for that day.
+export function worthAt(accounts, day) {
+  const list = accounts.filter((a) => Object.keys(a.points).length); if (!list.length) return null;
+  let sum = 0; for (const a of list) { const p = valueAt(a.points, day); if (!p) return null; sum += a.kind === 'card' ? -p.v : p.v; }
+  return sum;
+}
+// Money put into investments up to a day: the broker's own transfer list, then your Invested transactions after that list ends.
+export function putIn(st, day) {
+  const inv = (st.accounts || []).filter((a) => a.kind === 'invest' && Object.keys(a.moves || {}).length), until = inv.map((a) => a.until || Object.keys(a.moves).sort().pop()).sort()[0] || '';
+  let sum = 0; for (const a of inv) for (const [d, v] of Object.entries(a.moves)) if (d <= day && d <= until) sum += v;
+  for (const t of st.txns) if (t.type === 'inv' && t.date > until && t.date <= day) sum += t.amt;
+  return sum;
+}
+
+// ---------- goals and limits ----------
+const addMonths = (ym, n) => { const d = new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+export const LIMIT_RULES = { fixed: 'My own amount', usual: 'My usual', less10: '10% less than usual', last: 'No more than last month', lastyear: 'Same month last year', best: 'My best recent month' };
+export const EARN_RULES = { fixed: 'My own amount', usual: 'My usual', more10: '10% more than usual', last: 'At least last month', lastyear: 'Same month last year', best: 'My best recent month' };
+const net = (t) => (t.type === 'back' ? -t.amt : t.amt);
+export const specTotal = (list, spec, prefix, to = '9') => list.reduce((a, t) => a + (t.spec === spec && t.date.startsWith(prefix) && t.date <= to ? net(t) : 0), 0);
+// What a rule comes to for a month. list is flow().list. "Usual" is the average of the six full months before it.
+export function ruleAmount(list, spec, rule, ym, income) {
+  const first = list.reduce((a, t) => (t.date < a ? t.date : a), '9').slice(0, 7), six = [1, 2, 3, 4, 5, 6].map((n) => addMonths(ym, -n)).filter((m) => m >= first).map((m) => specTotal(list, spec, m));
+  const usual = six.length ? six.reduce((a, b) => a + b, 0) / six.length : 0, some = six.filter((v) => v > 0);
+  return Math.max(0, Math.round({ usual, less10: usual * 0.9, more10: usual * 1.1, last: specTotal(list, spec, addMonths(ym, -1)), lastyear: specTotal(list, spec, addMonths(ym, -12)), best: some.length ? (income ? Math.max(...some) : Math.min(...some)) : 0 }[rule] || 0));
+}
+// How a limit or income goal is going today: {used, amt, frac (of the period gone), state}.
+export function targetStatus(list, t, now, income) {
+  const year = t.per === 'year', prefix = now.slice(0, year ? 4 : 7), used = specTotal(list, t.spec, prefix, now), amt = t.rule === 'fixed' || year ? t.amt || 0 : ruleAmount(list, t.spec, t.rule, prefix, income);
+  const [y, m, d] = now.split('-').map(Number), frac = year ? (daysBetween(`${y}-01-01`, now) + 1) / (daysBetween(`${y}-01-01`, `${y + 1}-01-01`)) : d / new Date(y, m, 0).getDate();
+  const pace = amt * frac, state = income ? (used >= amt ? 'done' : used >= pace * 0.95 ? 'on' : 'behind') : used > amt ? 'over' : used > pace * 1.1 ? 'fast' : 'on';
+  return { used, amt, frac, state };
+}
+// What a savings goal follows: a typed total, one account, all cash, all investments, or everything.
+export function goalValue(st, g, day) {
+  if (g.track === 'manual') return (g.adds || []).reduce((a, x) => a + (x.date <= day ? x.amt : 0), 0);
+  const all = st.accounts || []; return worthAt(g.track === 'all' ? all : ['cash', 'invest'].includes(g.track) ? all.filter((a) => a.kind === g.track) : all.filter((a) => a.id === g.track), day);
+}
+// {now, frac, state: 'done'|'new'|'ahead'|'on'|'behind'|'open'|'nodata', perMonth needed, finish date at your pace}
+export function goalStatus(st, g, today) {
+  const now = goalValue(st, g, today); if (now === null) return { now: 0, frac: 0, state: 'nodata' };
+  const days = daysBetween(g.start.date, today), gained = now - g.start.v, left = g.target - now, r = { now, frac: Math.max(0, Math.min(1, now / g.target)) };
+  if (left <= 0) return { ...r, state: 'done' };
+  if (g.by) r.perMonth = Math.round(left / Math.max(1, daysBetween(today, g.by) / 30.4));
+  if (days < 14) return { ...r, state: 'new' }; // too soon to judge a pace
+  if (gained > 0 && (left / gained) * days < 365 * 50) { const [y, m, d] = today.split('-').map(Number); r.finish = isoDay(new Date(y, m - 1, d + Math.ceil((left / gained) * days))); }
+  if (!g.by) return { ...r, state: 'open' };
+  const due = (g.target - g.start.v) * Math.min(1, days / Math.max(1, daysBetween(g.start.date, g.by)));
+  return { ...r, state: gained >= due * 1.05 ? 'ahead' : gained >= due * 0.95 ? 'on' : 'behind' };
 }
 
 // ---------- numbers ----------

@@ -1,7 +1,7 @@
 // Run: node --test test/   (fixtures are made up; never put real data in this repo)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultState, parseBankCsv, importKeys, classify, learn, merchantKey, summarize, didYouMean, groupNights, toCents, slug, flow, suggest, attention, applyUpdate, isState, isoDay, repeats, nextDate, sources } from '../js/core.js';
+import { defaultState, parseBankCsv, importKeys, classify, learn, merchantKey, summarize, didYouMean, groupNights, toCents, slug, flow, suggest, attention, applyUpdate, isState, isoDay, repeats, nextDate, sources, readCsv, readRows, toDate, valueAt, worthAt, putIn, ruleAmount, targetStatus, goalStatus } from '../js/core.js';
 
 const CHK = `Account Number,Transaction Description,Transaction Date,Transaction Type,Transaction Amount,Balance
 1111,Deposit from ACME CO PAYROLL,12/18/26,Credit,1000.50,2000
@@ -150,4 +150,36 @@ test('an update can correct an earlier match once', () => {
   const st = defaultState(); st.txns = [{ id: 'p', date: '2026-01-01', spec: 's_dining', desc: 'a', amt: 500, type: 'n' }, { id: 'b', date: '2026-01-02', spec: null, desc: 'b', amt: 500, type: 'back', links: [{ id: 'p', amt: 100 }] }];
   const m = { back: 'b', links: [{ id: 'p', amt: 500 }] };
   assert.equal(applyUpdate(st, { match: [m] }).matched, 0); assert.equal(applyUpdate(st, { match: [{ ...m, replace: true }] }).matched, 1); assert.equal(applyUpdate(st, { match: [{ ...m, replace: true }] }).matched, 0);
+});
+
+test('readCsv recognises bank, broker and unknown files', () => {
+  const chk = readCsv('Account Number,Transaction Description,Transaction Date,Transaction Type,Transaction Amount,Balance\n0011,B,12/18/26,Debit,5,95\n0011,A,12/18/26,Credit,100,100\n0011,Z,12/01/26,Debit,1,0', 'x.csv');
+  assert.deepEqual([chk.kind, chk.balances.id, chk.balances.points], ['txns', 'cap-0011', { '2026-12-01': 0, '2026-12-18': 9500 }]);
+  const pos = readCsv('"Positions for account Roth IRA ...123 as of 11:20 PM ET, 2026/12/20"\n\n"Symbol","Mkt Val (Market Value)","Cost Basis"\n"A","$1.00","$1.00"\n"Positions Total","$5,000.25","$4,000.50"', 'x.csv');
+  assert.deepEqual(pos, { kind: 'positions', id: 'sch-123', name: 'Roth IRA', date: '2026-12-20', v: 500025, basis: 400050 });
+  const H = '"Date","Action","Symbol","Description","Quantity","Price","Fees & Comm","Amount"\n"12/18/2026","Buy","A","A","1","","","-$5.00"\n"01/17/2023 as of 01/15/2023","MoneyLink Transfer","","T","","","","$900.00"';
+  const mv = readCsv(H, 'Roth_IRA_XXX123_Transactions_1.csv'); assert.deepEqual([mv.id, mv.moves, mv.until], ['sch-123', { '2023-01-17': 90000 }, '2026-12-18']);
+  assert.throws(() => readCsv(H, 'renamed.csv'), /file name/);
+  const csv = 'Posted Date,Payee,Amount\n01/05/2026,Cafe,-4.50\n01/06/2026,Pay,100.00\nTotal,,5', un = readCsv(csv, 'b.csv');
+  assert.deepEqual([un.kind, un.guess.date, un.guess.desc, un.guess.amt], ['unknown', 0, 1, 2]);
+  const again = readCsv(csv, 'b.csv', { [un.sig]: { ...un.guess, name: 'My Bank' } });
+  assert.deepEqual(again.rows.map((r) => [r.date, r.amt, r.dir, r.acct]), [['2026-01-05', 450, 'out', 'x-my_bank'], ['2026-01-06', 10000, 'in', 'x-my_bank']]);
+  assert.deepEqual(readRows([['2026-01-05', 'a', '4.50', '']], { name: 'b', date: 0, desc: 1, amt: -1, out: 2, in: 3 })[0].dir, 'out');
+  assert.deepEqual(['1/5/26', '2026/1/5', 'Jan 5, 2026', '13/40/2026', 'x'].map(toDate), ['2026-01-05', '2026-01-05', '2026-01-05', '', '']);
+});
+test('net worth uses real values only', () => {
+  const a = [{ kind: 'cash', points: { '2026-01-01': 100, '2026-02-01': 300 } }, { kind: 'card', points: { '2026-01-15': 50 } }, { kind: 'cash', points: {} }];
+  assert.deepEqual([worthAt(a, '2026-01-10'), worthAt(a, '2026-01-20'), worthAt(a, '2026-03-01'), valueAt(a[0].points, '2025-01-01')], [null, 50, 250, null]);
+  const st = { ...defaultState(), accounts: [{ kind: 'invest', points: {}, moves: { '2023-01-01': 100, '2026-01-01': 50 }, until: '2026-06-01' }], txns: [{ type: 'inv', date: '2026-01-01', amt: 50 }, { type: 'inv', date: '2026-07-01', amt: 7 }] };
+  assert.deepEqual([putIn(st, '2025-01-01'), putIn(st, '2026-12-01')], [100, 157]);
+});
+test('limits, income goals and savings goals', () => {
+  const T = (date, spec, amt, type = 'n') => ({ date, spec, amt, type }), list = [T('2026-08-01', 'd', 100), T('2026-09-02', 'd', 300), T('2026-10-02', 'd', 250), T('2026-10-09', 'd', 50, 'back'), T('2026-11-05', 'd', 90)];
+  const r = (rule, inc) => ruleAmount(list, 'd', rule, '2026-11', inc);
+  assert.deepEqual([r('usual'), r('less10'), r('last'), r('lastyear'), r('best'), r('best', true)], [200, 180, 200, 0, 100, 300]);
+  const s = (amt, now, inc) => targetStatus(list, { spec: 'd', per: 'month', rule: 'fixed', amt }, now, inc).state;
+  assert.deepEqual([s(80, '2026-11-10'), s(100, '2026-11-10'), s(200, '2026-11-28'), s(90, '2026-11-06', true), s(300, '2026-11-20', true)], ['over', 'fast', 'on', 'done', 'behind']);
+  const st = defaultState(), g = { target: 1000, by: '2026-12-31', track: 'manual', start: { date: '2026-01-01', v: 0 }, adds: [{ date: '2026-02-01', amt: 600 }] };
+  const day = (d) => goalStatus(st, g, d); assert.deepEqual([day('2026-01-10').state, day('2026-07-01').state, day('2026-12-01').state, day('2026-07-01').finish], ['new', 'ahead', 'behind', '2026-10-30']);
+  assert.equal(goalStatus(st, { ...g, track: 'nope' }, '2026-07-01').state, 'nodata');
 });
