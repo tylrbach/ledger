@@ -451,3 +451,18 @@ summary { cursor: pointer; } summary h2 { display: inline; } details[open] summa
 .score-form { margin: 0 0 8px; }
 .help details { padding: 12px 0; border-top: 1px solid var(--line); } .help h2 + details { border: 0; } .help summary { font-weight: 600; } .help details[open] summary { margin-bottom: 0; } .help details p { margin: 8px 0 0; max-width: 72ch; line-height: 1.6; }
 .g2 > :only-child { grid-column: 1 / -1; }
+
+/* ---- Motion that answers what you did ---- */
+/* A line graph draws itself when you open it or change its time frame, and the day under the mouse gets a marker on every line. */
+.draw { animation: draw .8s cubic-bezier(.3, .7, .2, 1); } @keyframes draw { from { clip-path: inset(-8px 100% -8px 0); } to { clip-path: inset(-8px -8px -8px 0); } }
+.col line, .col circle { opacity: 0; pointer-events: none; } .col line { stroke: var(--muted); stroke-dasharray: 3 4; } .col circle { stroke: var(--panel); stroke-width: 2; }
+.col:hover line, .col:hover circle { opacity: 1; } .col rect.hit:hover { fill: transparent; }
+.nw-sum .unset { font-size: 16px; line-height: 29px; color: var(--muted); }
+input.invalid, select.invalid { animation: shake .32s ease-in-out; } @keyframes shake { 20% { translate: -6px; } 45% { translate: 5px; } 70% { translate: -3px; } 88% { translate: 2px; } }
+.tick { flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; } .tick path { stroke-dasharray: 1; animation: tick .4s .12s ease-out backwards; } @keyframes tick { from { stroke-dashoffset: 1; } }
+details { interpolate-size: allow-keywords; } details::details-content { height: 0; opacity: 0; overflow: clip; transition: height .28s cubic-bezier(.2, .8, .2, 1), opacity .2s, content-visibility .28s allow-discrete; } details[open]::details-content { height: auto; opacity: 1; }
+/* The menu's color drifts slowly, in small steps so it costs next to nothing. */
+nav { --deep: color-mix(in srgb, var(--side) 76%, #000); background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 34%, var(--deep)), transparent) 0 0 / 200% 70% no-repeat, radial-gradient(closest-side, color-mix(in srgb, var(--m-invested) 26%, var(--deep)), transparent) 100% 100% / 220% 60% no-repeat, linear-gradient(170deg, var(--side), var(--deep)); animation: drift 40s steps(400) var(--t, 0s) infinite alternate; }
+@keyframes drift { from { background-position: 0 0, 100% 100%, 0 0; } to { background-position: 100% 90%, 0 10%, 0 0; } }
+@media (prefers-reduced-motion: reduce) { *, ::details-content { transition: none !important; animation: none !important; } }
+.bub-row b { white-space: nowrap; }

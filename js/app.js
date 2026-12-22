@@ -10,7 +10,7 @@ const ui = {
   q: '', fGroup: '', fSpec: '', fMonth: '', limit: 250, open: new Set(), editing: null, adding: false, hint: null,
   drafts: null, skipKeys: [], skipped: 0, flash: '', update: null, copies: null, toast: null,
   match: null, homeEdit: false, attEdit: null, attLimit: 5, attOpen: localStorage.getItem('ledger.att') !== 'closed', fullSpan: false,
-  view: localStorage.getItem('ledger.view') || 'flow', billOpen: '', billMonth: '',
+  view: localStorage.getItem('ledger.view') || 'flow', nw: localStorage.getItem('ledger.nw') || 'all', nwDraw: false, billOpen: '', billMonth: '',
   guide: '', maps: [], used: new Set(), acct: '', tf: null, gf: null, // open import guide, files waiting for column names, places read, open account, limit and goal being edited
   trend: 'all', trendSpecs: null, deleting: null, rq: '', rfrom: '', popKey: '', details: false, countKey: '', navOpen: localStorage.getItem('ledger.nav') !== 'closed',
 };
@@ -249,7 +249,7 @@ function render() {
   // Slide direction: later in time or further down the menu comes in from the right.
   const dir = ui.lastRoute && ui.lastRoute !== r ? Math.sign(idx(r) - idx(ui.lastRoute)) : ui.slide;
   ui.lastRoute = r; ui.slide = 0; ui.justOpened = null; ui.restored = null;
-  app.innerHTML = `<div class="shell ${ui.navOpen ? '' : 'nav-closed'}"><nav id="nav" ${ui.navOpen ? '' : 'inert'}><div class="brand">${title}</div>
+  app.innerHTML = `<div class="shell ${ui.navOpen ? '' : 'nav-closed'}"><nav id="nav" style="--t:-${(performance.now() / 1000).toFixed(1)}s" ${ui.navOpen ? '' : 'inert'}><div class="brand">${title}</div>
     ${menuGroups(link)}
     <dl class="keys small"><dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Step through time</dd><dt><kbd>M</kbd><kbd>Y</kbd></dt><dd>Month or year</dd><dt><kbd>C</kbd></dt><dd>Compare</dd><dt><kbd>D</kbd></dt><dd>Display details</dd><dt><kbd>[</kbd></dt><dd>Hide this menu</dd><dt><kbd>⌘Z</kbd></dt><dd>Undo</dd></dl>
     <div class="status" id="status"></div></nav><main><div id="banner"></div>
@@ -260,7 +260,7 @@ function render() {
       <div class="tb-side tb-right">${right}</div></div>
       ${ui.compare && PERIOD_PAGES.has(r) ? compareRow() : ''}</div>
     <div class="page-body ${dir > 0 ? 'from-right' : dir < 0 ? 'from-left' : ''}">${body}</div></main></div><div id="bubble" role="tooltip" hidden></div>
-    ${ui.toast ? `<div class="toast" role="status">${esc(ui.toast.text)}${ui.toast.undo ? ' <button data-act="undo">Undo</button>' : ''}</div>` : ''}`;
+    ${ui.toast ? `<div class="toast" role="status">${ui.toast.undo ? '<svg class="tick" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path pathLength="1" d="M4 10.500l4 4 8-9"/></svg>' : ''}<span>${esc(ui.toast.text)}</span>${ui.toast.undo ? ' <button data-act="undo">Undo</button>' : ''}</div>` : ''}`;
   renderStatus();
   M.play(app, snap, money);
 }
@@ -683,24 +683,30 @@ function billCalendar(all, upcoming) {
 
 // ---------- net worth ----------
 // Lines over time. A missing value leaves a gap instead of a guess.
-function lines(rows, series) {
+function lines(rows, series, draw) {
   const W = 1100, H = 300, L = 56, R = 78, B = 26, n = rows.length, vals = rows.flatMap((r) => series.map((x) => r[x.k]).filter((v) => v !== null));
   const max = Math.max(1, ...vals), min = Math.min(0, ...vals), y = (v) => 12 + ((max - v) / (max - min)) * (H - B - 12), x = (i) => L + (n > 1 ? (i / (n - 1)) * (W - L - R) : (W - L - R) / 2), step = (W - L - R) / Math.max(1, n - 1);
   let g = '', labels = [];
   for (const v of [max, max / 2, 0, min].filter((v, i, a) => a.indexOf(v) === i && (v !== min || min < 0))) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${short(v)}</text>`;
   rows.forEach((r, i) => { if (i % Math.ceil(n / 14) === 0) g += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${r.tick}</text>`; });
+  g += `<g class="${draw ? 'draw' : ''}">`;
   for (const sr of series) {
-    let d = '', pen = false, end = -1; rows.forEach((r, i) => { if (r[sr.k] === null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)} ${y(r[sr.k]).toFixed(1)}`; pen = true; end = i; });
+    const runs = []; let run = null, end = -1; rows.forEach((r, i) => { if (r[sr.k] === null) { run = null; return; } if (!run) runs.push((run = [])); run.push([x(i).toFixed(1), y(r[sr.k]).toFixed(1)]); end = i; });
     if (end < 0) continue;
+    const d = runs.map((p) => 'M' + p.join('L')).join('');
+    if (sr.fill) g += `<linearGradient id="fade-${sr.k}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${sr.color}" stop-opacity=".22"/><stop offset="1" stop-color="${sr.color}" stop-opacity="0"/></linearGradient>${runs.filter((p) => p.length > 1).map((p) => `<path fill="url(#fade-${sr.k})" d="M${p[0][0]} ${y(0)}L${p.join('L')}L${p[p.length - 1][0]} ${y(0)}Z"/>`).join('')}`;
     g += `<path d="${d}" fill="none" stroke="${sr.color}" stroke-width="2" stroke-linejoin="round" ${sr.dash ? 'stroke-dasharray="5 5"' : ''}/><circle cx="${x(end)}" cy="${y(rows[end][sr.k])}" r="4.500" fill="${sr.color}" stroke="var(--panel)" stroke-width="2"/>`;
     labels.push({ y: y(rows[end][sr.k]), x: x(end), v: rows[end][sr.k] });
   }
+  g += '</g>';
   labels.sort((a, b) => a.y - b.y).forEach((l, i, a) => { if (i) l.y = Math.max(l.y, a[i - 1].y + 15); g += `<text class="bar-total" x="${l.x + 10}" y="${l.y + 4}">${short(l.v)}</text>`; });
-  const hit = rows.map((r, i) => `<rect class="hit" x="${x(i) - step / 2}" y="0" width="${step}" height="${H - B}" data-bub="${bub(`<div class="bub-head">${r.label}</div>${series.map((x) => `<div class="bub-row"><span><span class="dot" style="background:${x.color}"></span>${x.label}</span><b class="num">${r[x.k] === null ? 'not known' : money(r[x.k], true)}</b></div>`).join('')}`)}"/>`).join('');
-  return `<div class="legend">${series.map((x) => `<span><span class="dot" style="${x.dash ? `border:2px dotted ${x.color}` : `background:${x.color}`}"></span>${x.label}</span>`).join('')}</div><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${series.map((x) => x.label).join(', ')} by month">${hit}${g}</svg>`;
+  const hit = rows.map((r, i) => `<g class="col"><rect class="hit" x="${x(i) - step / 2}" y="0" width="${step}" height="${H - B}" data-bub="${bub(`<div class="bub-head">${r.label}</div>${series.map((x) => `<div class="bub-row"><span><span class="dot" style="background:${x.color}"></span>${x.label}</span><b class="num">${r[x.k] === null ? 'not known' : money(r[x.k], true)}</b></div>`).join('')}`)}"/><line x1="${x(i)}" x2="${x(i)}" y1="12" y2="${H - B}"/>${series.filter((s) => r[s.k] !== null).map((s) => `<circle cx="${x(i)}" cy="${y(r[s.k])}" r="5" fill="${s.color}"/>`).join('')}</g>`).join('');
+  return `<div class="legend">${series.map((x) => `<span><span class="dot" style="${x.dash ? `border:2px dotted ${x.color}` : `background:${x.color}`}"></span>${x.label}</span>`).join('')}</div><svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${series.map((x) => x.label).join(', ')} over time">${g}${hit}</svg>`;
 }
 const kindIcon = (d) => `<svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const KIND_ICON = { cash: kindIcon('<path d="M3 8l7-4 7 4zM5 8v6M10 8v6M15 8v6M3 16h14"/>'), invest: kindIcon('<path d="M3 14l4-4 3 3 7-7M13 6h4v4"/>'), card: kindIcon('<rect x="2.500" y="4.500" width="15" height="11" rx="2"/><path d="M2.500 8.500h15M5.500 12.500h3"/>') };
+// How far back the Net worth graph goes: id, button, spoken name, days, days between points. Card and checking files have a balance for every day.
+const SPANS = [['1m', '1M', '1 month', 30, 1], ['3m', '3M', '3 months', 91, 1], ['6m', '6M', '6 months', 182, 7], ['1y', '1Y', '1 year', 364, 7], ['all', 'All', 'All time']];
 const KINDS = { cash: 'Cash', invest: 'Investments', card: 'Owed' };
 function networth() {
   const all = st.accounts || [], now = today(), known = all.filter((a) => C.valueAt(a.points, now)), total = C.worthAt(all, now), put = C.putIn(st, now), of = (k) => all.filter((a) => a.kind === k);
@@ -712,18 +718,21 @@ function networth() {
     used.one && !has((a) => a.id === 'onepay') && row('one', 'card', 'OnePay card', 'What you owe today, pending purchases included', typeBalance(['onepay', 'OnePay card', 'card'])),
   ].filter(Boolean);
   const old = known.map((a) => ({ a, d: C.valueAt(a.points, now).date })).sort((x, z) => x.d.localeCompare(z.d))[0];
-  const sum = `<div class="card nw-sum">${Object.entries(KINDS).map(([k, l], i) => { const v = C.worthAt(of(k), now); return `${i ? `<span class="op" aria-label="${k === 'card' ? 'minus' : 'plus'}">${k === 'card' ? '−' : '+'}</span>` : ''}<div><span class="muted small">${l}</span><b class="num">${v === null ? '–' : money(Math.abs(v), true)}</b></div>`; }).join('')}<span class="op" aria-label="equals">=</span><div><span class="muted small">Net worth</span><b class="num">${signed(total)}</b></div></div>`;
+  const sum = `<div class="card nw-sum">${Object.entries(KINDS).map(([k, l], i) => { const v = C.worthAt(of(k), now); return `${i ? `<span class="op" aria-label="${k === 'card' ? 'minus' : 'plus'}">${k === 'card' ? '−' : '+'}</span>` : ''}<div><span class="muted small">${l}</span>${v === null ? '<b class="unset">Not added</b>' : `<b class="num">${money(Math.abs(v), true)}</b>`}</div>`; }).join('')}<span class="op" aria-label="equals">=</span><div><span class="muted small">Net worth</span><b class="num">${signed(total)}</b></div></div>`;
   const score = `<div class="card"><h2>Credit score</h2>${scoreBody()}<div class="toolbar score-form"><input id="sc-v" inputmode="numeric" placeholder="300 to 850" aria-label="Credit score" style="width:112px"><input id="sc-d" type="date" value="${now}" max="${now}" aria-label="Date of the score"><button data-act="scoreadd">Save score</button></div><p class="muted small">Your bank or card app usually shows it for free. It is kept next to your net worth, never added to it.</p></div>`;
   const form = `<details class="card mt"><summary><h2>Add something else</h2></summary><p class="muted small">A savings account, a retirement plan at work, another card, a loan.</p>
     <div class="toolbar"><input id="na-name" placeholder="Name, e.g. Savings" aria-label="Account name"><select id="na-kind" aria-label="Kind">${Object.entries({ cash: 'Cash', invest: 'Investments', card: 'Card or money you owe' }).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><input id="na-v" inputmode="decimal" placeholder="Value today" aria-label="Value today" style="width:130px"><button class="primary" data-act="acctadd">Add</button></div></details>`;
   const first = [...all.flatMap((a) => [...Object.keys(a.points), ...Object.keys(a.moves || {})]), ...st.txns.filter((t) => t.type === 'inv').map((t) => t.date)].sort()[0]?.slice(0, 7), rows = [];
-  if (first) for (let m = first; m <= now.slice(0, 7); m = shiftMonth(m, 1)) { const day = m === now.slice(0, 7) ? now : m + '-31'; rows.push({ label: monthLabel(m), tick: monthLabel(m, m.endsWith('-01') || m === first ? { month: 'short', year: '2-digit' } : { month: 'short' }), cash: C.worthAt(of('cash'), day), invest: C.worthAt(of('invest'), day), put: C.putIn(st, day) || null, total: C.worthAt(all, day) }); }
-  const series = [{ k: 'total', label: 'Net worth', color: 'var(--ink)' }, { k: 'invest', label: 'Investments are worth', color: METRIC.invested }, { k: 'put', label: 'Put into investments', color: METRIC.invested, dash: true }, { k: 'cash', label: 'Cash', color: METRIC.savings }].filter((x) => rows.some((r) => r[x.k] !== null) && (x.k !== 'total' || known.length > 1));
+  const point = (day, label, tick) => rows.push({ label, tick, cash: C.worthAt(of('cash'), day), invest: C.worthAt(of('invest'), day), put: C.putIn(st, day) || null, total: C.worthAt(all, day) });
+  const [, , , back, every] = SPANS.find(([k]) => k === ui.nw) || SPANS[4], draw = ui.nwDraw || ui.lastRoute !== 'networth'; ui.nwDraw = false;
+  if (first && back) for (let n = back; n >= 0; n -= every) { const day = C.addDays(now, -n); point(day, `${dayLabel(day)}, ${day.slice(0, 4)}`, dayLabel(day)); }
+  else if (first) for (let m = first; m <= now.slice(0, 7); m = shiftMonth(m, 1)) point(m === now.slice(0, 7) ? now : m + '-31', monthLabel(m), monthLabel(m, m.endsWith('-01') || m === first ? { month: 'short', year: '2-digit' } : { month: 'short' }));
+  const series = [{ k: 'total', label: 'Net worth', color: 'var(--ink)' }, { k: 'invest', label: 'Investments are worth', color: METRIC.invested }, { k: 'put', label: 'Put into investments', color: METRIC.invested, dash: true }, { k: 'cash', label: 'Cash', color: METRIC.savings, fill: true }].filter((x) => rows.some((r) => r[x.k] !== null) && (x.k !== 'total' || known.length > 1));
   const title = known.length ? `<h1><span data-count="${total}" data-ck="networth">${money(total, true)}</span> <span class="h1-sub">${fill.length ? 'counted so far' : 'is your net worth'}</span></h1><p class="lede">What you have, minus what you owe.${old.d < C.addDays(now, -14) ? ` ${esc(old.a.name)} was last updated ${dayLabel(old.d)}, so refresh it for a true total.` : ''}${of('card').length ? '' : ' What you owe on a card is not counted yet.'}</p>`
     : put > 0 ? `<h1><span data-count="${put}" data-ck="networth">${money(put, true)}</span> <span class="h1-sub">put into investments so far</span></h1><p class="lede">That much Ledger knows from your transactions. Fill in today’s balances below and this becomes your net worth.</p>` : '<h1>What you have, minus what you owe</h1><p class="lede">Fill in today’s balances to start. Ledger keeps every one, so the line grows over time.</p>';
   return `<div class="page-title">${title}</div>${known.length ? sum : ''}
-    ${series.length ? `<div class="card ${known.length ? 'mt' : ''}"><h2>Over time</h2>${lines(rows, series)}<p class="muted small">Each line starts where your real numbers start.${put ? ' The dashed line is money you moved in, not what it was worth. It is not part of your net worth, and transfers older than your broker’s list may be missing.' : ''}</p></div>` : ''}
-    ${fill.length ? `<div class="card mt"><h2>${known.length ? 'Still missing' : 'Fill in today’s balances'}</h2>${fill.join('')}</div>` : ''}
+    ${fill.length ? `<div class="card ${known.length ? 'mt' : ''}"><h2>${known.length ? 'Still missing from your total' : 'Fill in today’s balances'}</h2>${fill.join('')}</div>` : ''}
+    ${series.length ? `<div class="card ${known.length || fill.length ? 'mt' : ''}"><div class="card-head"><h2>Over time</h2><div class="seg">${SPANS.map(([k, l, name]) => `<button data-act="nwspan" data-k="${k}" aria-label="${name}" aria-pressed="${k === ui.nw}" class="${k === ui.nw ? 'on' : ''}">${l}</button>`).join('')}</div></div>${lines(rows, series, draw)}<p class="muted small">Each line starts where your real numbers start.${put ? ' The dashed line is money you moved in, not what it was worth. It is not part of your net worth, and transfers older than your broker’s list may be missing.' : ''}</p></div>` : ''}
     <div class="grid g2 mt">${Object.entries(KINDS).filter(([k]) => of(k).length).map(([k, l]) => `<div class="card"><div class="card-head"><h2>${l}</h2><span class="muted num">${money(Math.abs(C.worthAt(of(k), now) || 0), true)}</span></div>${of(k).map(acctRow).join('')}</div>`).join('')}${score}</div>
     ${form}`;
 }
@@ -1303,6 +1312,7 @@ const acts = {
   },
   mapcancel: () => { ui.maps.shift(); render(); },
   mapsave: async () => { const m = ui.maps.shift(); (st.formats ||= {})[m.sig] = { ...m.guess, name: m.guess.name.trim() }; commit(); await readFiles([new File([m.text], m.fileName)]); },
+  nwspan: (el) => { ui.nw = el.dataset.k; ui.nwDraw = true; localStorage.setItem('ledger.nw', ui.nw); render(); },
   acct: (el) => { ui.acct = ui.acct === el.dataset.id ? '' : el.dataset.id; render(); },
   acctadd: () => {
     const name = $('#na-name').value.trim(), v = cents($('#na-v').value); $('#na-name').classList.toggle('invalid', !name); $('#na-v').classList.toggle('invalid', !Number.isFinite(v)); if (!name || !Number.isFinite(v)) return;
