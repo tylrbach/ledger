@@ -25,10 +25,18 @@ const SCHEMES = {
   twilight: { name: 'Twilight', colors: ['#ed9e59', '#44174e', '#a34054'], more: ['#6a7fb5', '#4f9a94', '#8a4f7d'], accent: '#a34054', wash: '#f7e6e8', side: '#3a1442' },
   sandy: { name: 'Sandy Toes', colors: ['#658689', '#94b9cc', '#6dabc4'], more: ['#dcb069', '#3f7f8f', '#a58a9e'], accent: '#4f8fae', wash: '#f5ede4', side: '#35596b' },
   lake: { name: 'Cauldron Lake', colors: ['#fdbd5b', '#5b310b', '#e97108'], more: ['#5f8f6b', '#3f7d8a', '#9f4e0a'], accent: '#b45a0b', wash: '#fff0d9', side: '#5b310b' },
-  olive: { name: 'Olive Grove', colors: ['#5f9d4e', '#2f4f3a', '#b5792d'], more: ['#d4b02f', '#5f939e', '#8a6f4e'], accent: '#4c7a3f', wash: '#ebf3e1', side: '#2f4f3a' },
-  lavender: { name: 'Lavender Haze', colors: ['#6f8fd8', '#4b3b7a', '#b57bc4'], more: ['#d9a441', '#3f9d92', '#7d6bb0'], accent: '#7257b5', wash: '#f0ebfa', side: '#4b3b7a' },
   cherry: { name: 'Cherry Blossom', colors: ['#6f9f58', '#7a1f3d', '#e0708f'], more: ['#dfa528', '#4f86a3', '#a8577f'], accent: '#b83a62', wash: '#fdeaf0', side: '#7a1f3d' },
   aurora: { name: 'Northern Lights', colors: ['#35b58a', '#0b7285', '#8f6bd1'], more: ['#d8b13a', '#3f86d0', '#c2679b'], accent: '#0f7a72', wash: '#e2f4ef', side: '#0f4244' },
+  midnight: { name: 'Midnight Blue', colors: ['#4fa08a', '#303d59', '#98a9c4'], more: ['#d6ad52', '#8a78b8', '#b5707e'], accent: '#536684', wash: '#dce3ef', side: '#1e263b' },
+  glacier: { name: 'Glacier Blue', colors: ['#2fa57c', '#0d3e7c', '#5baff9'], more: ['#e0a92e', '#7a6bd6', '#d0718c'], accent: '#1579e6', wash: '#eaf6ff', side: '#0d3e7c' },
+  aqua: { name: 'Tropical Aqua', colors: ['#7aa83c', '#004d4d', '#00b3a6'], more: ['#e0a83a', '#4a86c8', '#d0708a'], accent: '#007e7a', wash: '#e8fffb', side: '#004d4d' },
+  sage: { name: 'Sage & Sand', colors: ['#5f9a6a', '#344b3a', '#a6a078'], more: ['#c47a2c', '#5b8fa0', '#8f6f9e'], accent: '#65745a', wash: '#f1ebdd', side: '#344b3a' },
+  olive: { name: 'Olive Luxe', colors: ['#3f9a86', '#4d6b17', '#b4c83e'], more: ['#d9803a', '#4f86b0', '#8f6f9e'], accent: '#7a9f2a', wash: '#f5fae6', side: '#2b3a0a' },
+  lavender: { name: 'Lavender', colors: ['#3fa08a', '#4b2e83', '#9671f6'], more: ['#dca63a', '#4a8fd0', '#d070a8'], accent: '#6c44d9', wash: '#f5f2ff', side: '#4b2e83' },
+  rosewood: { name: 'Rosewood', colors: ['#6f9a7c', '#702b40', '#d28b96'], more: ['#d3a048', '#5b84a0', '#8f6f9e'], accent: '#a64c61', wash: '#f1dde0', side: '#421b29' },
+  cola: { name: 'Cherry Cola', colors: ['#3f9aa0', '#8f001a', '#ff6b7a'], more: ['#e0a030', '#6f78c0', '#9a5fa0'], accent: '#d4193c', wash: '#ffe7ea', side: '#540012' },
+  peach: { name: 'Peach Sorbet', colors: ['#5a9f86', '#7a2e1e', '#ff7a59'], more: ['#e8cb5c', '#4f86a8', '#a8688f'], accent: '#c24d33', wash: '#fff4ef', side: '#7a2e1e' },
+  mocha: { name: 'Mocha Earth', colors: ['#6f9a74', '#60433d', '#c1a094'], more: ['#d3a13f', '#5f8a9c', '#8a6f96'], accent: '#916b60', wash: '#e8d8ce', side: '#382a28' },
 };
 // Font choices: [name, text font, heading and big-number font].
 const FONTS = {
