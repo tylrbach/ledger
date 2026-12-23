@@ -349,7 +349,7 @@ export function applyUpdate(st, u) {
     if (!canMatch(b, m) || !m.links.every((l) => has.has(l.id) && l.amt > 0)) { n.skipped++; continue; }
     b.links = m.links; b.spec = null; n.matched++;
   }
-  for (const a of u.accounts || []) { const t = account(st, a.id, a.name, a.kind); for (const k of ['points', 'basis', 'moves']) t[k] = { ...a[k], ...t[k] }; if (a.until) t.until = a.until; if (a.typed) Object.assign(t, { kind: a.kind, typed: a.typed, no: a.no }); n.accounts = (n.accounts || 0) + 1; }
+  for (const a of u.accounts || []) { const t = account(st, a.id, a.name, a.kind); for (const k of ['points', 'basis', 'moves']) t[k] = { ...a[k], ...t[k] }; if (a.until) t.until = a.until; if (a.typed) Object.assign(t, { kind: a.kind, typed: a.typed, no: a.no }); if (a.opened) t.opened ||= a.opened; n.accounts = (n.accounts || 0) + 1; }
   for (const id of u.quiet || []) { const s = specById(st, id); if (s) s.quiet = true; }
   if (u.score) st.score = { ...u.score, ...st.score };
   for (const [k, d] of Object.entries(u.places || {})) if (((st.places ||= {})[k] || '') < d) st.places[k] = d;
@@ -386,8 +386,14 @@ export function valueAt(points, day) {
 // Total of the accounts that have any value. null while one of them has none yet for that day.
 export function worthAt(accounts, day) {
   const list = accounts.filter((a) => Object.keys(a.points).length); if (!list.length) return null;
-  let sum = 0; for (const a of list) { const p = valueAt(a.points, day); if (!p) return null; sum += a.kind === 'card' ? -p.v : p.v; }
+  let sum = 0; for (const a of list) { const p = valueAt(a.points, day) || (day <= a.opened && { v: 0 }); if (!p) return null; sum += a.kind === 'card' ? -p.v : p.v; }
   return sum;
+}
+// How much of your card limits is in use. Accounts without a limit (a loan, or one you have not filled in) are left out.
+export function creditUsed(accounts, day) {
+  const l = accounts.filter((a) => a.kind === 'card' && a.limit > 0 && valueAt(a.points, day)); if (!l.length) return null;
+  const used = l.reduce((s, a) => s + Math.max(0, valueAt(a.points, day).v), 0), limit = l.reduce((s, a) => s + a.limit, 0);
+  return { used, limit, frac: used / limit };
 }
 // Money put into investments up to a day: the broker's own transfer list, then your Invested transactions after that list ends.
 export function putIn(st, day) {
@@ -473,6 +479,18 @@ export function recap(st, list, reps, from) {
     top: buys.filter((t) => !skip.has(t.desc)).sort((a, b) => b.amt - a.amt).slice(0, 3), bills: now.filter((t) => t.type === 'n' && skip.has(t.desc) && isSpend(st, t)),
     income: now.reduce((a, t) => a + (t.type === 'n' && groupOf(st, t.spec)?.kind === 'income' ? t.amt : 0), 0),
     back: st.txns.reduce((a, t) => a + (t.type === 'back' && t.date >= from && t.date <= addDays(from, 6) ? t.amt : 0), 0) };
+}
+// One month ('2026-11') or year ('2026'), against the one before it up to the same day.
+export function review(st, list, reps, p, now) {
+  const year = p.length === 4, end = year ? p + '-12-31' : addDays(addMonths(p, 1) + '-01', -1), to = end < now ? end : now, partial = to < end, l = list.filter((t) => t.date.startsWith(p) && t.date <= to); if (!l.length) return null;
+  const q = year ? String(p - 1) : addMonths(p, -1), qTo = partial ? q + to.slice(p.length) : q + '-99', first = list.reduce((a, t) => (t.date < a ? t.date : a), '9');
+  const was = first <= addDays(q + (year ? '-01-01' : '-01'), year ? 31 : 7) ? summarize(st, list.filter((t) => t.date.startsWith(q) && t.date <= qTo)) : null; // no comparison with a period you only partly tracked
+  const s = summarize(st, l), skip = billNames(reps), buys = l.filter((t) => named(st, t) && !skip.has(t.desc)), count = {}; for (const t of buys) count[t.desc] = (count[t.desc] || 0) + 1;
+  const cats = st.specs.filter((x) => !x.quiet && groupOf(st, x.id)?.kind !== 'income').map((x) => ({ id: x.id, v: s.bySpec[x.id] || 0, was: was?.bySpec[x.id] || 0 })).filter((x) => x.v > 0 || x.was > 0).sort((x, y) => y.v - x.v);
+  const parts = year ? Array.from({ length: 12 }, (_, i) => { const m = `${p}-${String(i + 1).padStart(2, '0')}`; return [m + '-01', m + '-31']; }) : [1, 8, 15, 22, 29].map((d) => [`${p}-${String(d).padStart(2, '0')}`, `${p}-${String(d === 29 ? 31 : d + 6).padStart(2, '0')}`]).filter(([d]) => d <= end);
+  const bars = parts.map(([from, till]) => ({ from, till: till < end ? till : end, ...summarize(st, l.filter((t) => t.date >= from && t.date <= till)) }));
+  const done = year ? bars.filter((b) => b.from.slice(0, 7) < now.slice(0, 7) && b.from >= first.slice(0, 7)).sort((x, y) => y.savings - x.savings) : [];
+  return { p, from: year ? p + '-01-01' : p + '-01', to, partial, s, was, cats, bars, n: buys.length, top: [...buys].sort((x, y) => y.amt - x.amt).slice(0, 5), often: Object.entries(count).sort((x, y) => y[1] - x[1]).slice(0, 5), best: done[0], worst: done.length > 1 ? done[done.length - 1] : undefined };
 }
 // Days this month without a purchase, bills aside, up to your newest transaction.
 export function noSpend(st, list, reps, now) {

@@ -1,7 +1,7 @@
 // Run: node --test test/   (fixtures are made up; never put real data in this repo)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rollCard, setPoint, scoreBand, defaultState, parseBankCsv, importKeys, classify, learn, merchantKey, summarize, didYouMean, groupNights, toCents, slug, flow, suggest, attention, applyUpdate, isState, isoDay, repeats, nextDate, sources, readCsv, readRows, toDate, valueAt, worthAt, putIn, ruleAmount, targetStatus, goalStatus, account, addDays, monday, upcoming, forecast, safeToSpend, recap, noSpend, onThisDay } from '../js/core.js';
+import { review, creditUsed, rollCard, setPoint, scoreBand, defaultState, parseBankCsv, importKeys, classify, learn, merchantKey, summarize, didYouMean, groupNights, toCents, slug, flow, suggest, attention, applyUpdate, isState, isoDay, repeats, nextDate, sources, readCsv, readRows, toDate, valueAt, worthAt, putIn, ruleAmount, targetStatus, goalStatus, account, addDays, monday, upcoming, forecast, safeToSpend, recap, noSpend, onThisDay } from '../js/core.js';
 
 const CHK = `Account Number,Transaction Description,Transaction Date,Transaction Type,Transaction Amount,Balance
 1111,Deposit from ACME CO PAYROLL,12/18/26,Credit,1000.50,2000
@@ -235,4 +235,23 @@ test('score bands and typed investments that become an imported account', () => 
   assert.deepEqual([300, 579, 580, 739, 740, 850].map(scoreBand), ['Poor', 'Poor', 'Fair', 'Good', 'Very good', 'Exceptional']);
   const st = defaultState(); account(st, 'invest', 'Investments', 'invest').points['2026-01-01'] = 5; account(st, 'sch-1', 'IRA', 'invest');
   assert.deepEqual(st.accounts.map((a) => [a.id, a.name]), [['sch-1', 'IRA']]);
+});
+test('credit used counts only cards with a limit, and a new card owes nothing before it was opened', () => {
+  const card = (id, v, limit, opened) => ({ id, kind: 'card', limit, opened, points: { '2026-03-05': v } }), l = [card('a', 30000, 100000), card('b', -500, 100000), card('loan', 900000)];
+  assert.deepEqual(creditUsed(l, '2026-03-06'), { used: 30000, limit: 200000, frac: 0.15 }); assert.equal(creditUsed([l[2]], '2026-03-06'), null);
+  assert.equal(worthAt([card('a', 10, 0, '2026-03-04')], '2026-03-04'), 0); assert.equal(worthAt([card('a', 10)], '2026-03-04'), null);
+});
+test('month and year reviews compare with the same stretch before and leave quiet categories unnamed', () => {
+  const st = defaultState(), add = (date, desc, spec, amt) => st.txns.push({ id: date + desc, date, desc, spec, amt, type: 'n' }), go = (p, now) => review(st, st.txns, [], p, now);
+  st.specs.find((x) => x.id === 's_dining').quiet = true;
+  add('2025-01-10', 'Pay', 's_salary', 100000); add('2025-02-01', 'Shoes', 's_shopping', 20000); add('2025-11-01', 'Late', 's_shopping', 70000);
+  add('2026-01-10', 'Pay', 's_salary', 200000); add('2026-01-31', 'Coat', 's_shopping', 50000); add('2026-02-03', 'Diner', 's_dining', 90000); add('2026-03-02', 'Hat', 's_shopping', 3000);
+  const y = go('2026', '2026-03-10');
+  assert.deepEqual([y.partial, y.to, y.s.spending, y.was.spending], [true, '2026-03-10', 143000, 20000]); // November 2025 has not come round yet
+  assert.deepEqual([y.top.map((x) => x.desc), y.cats.map((x) => x.id)], [['Coat', 'Hat'], ['s_shopping']]);
+  assert.deepEqual([y.bars.length, y.best.from, y.worst.from], [12, '2026-01-01', '2026-02-01']);
+  assert.equal(y.bars.reduce((a, b) => a + b.spending, 0), y.s.spending);
+  assert.equal(go('2025', '2026-03-10').was, null); assert.equal(go('2024', '2026-03-10'), null);
+  const f = go('2026-02', '2026-03-10'); assert.deepEqual([f.partial, f.to, f.bars.length, f.s.spending, f.was.spending], [false, '2026-02-28', 4, 90000, 50000]);
+  const j = go('2026-01', '2026-03-10'); assert.equal(j.bars.reduce((a, b) => a + b.spending, 0), 50000);
 });

@@ -352,7 +352,7 @@ optgroup option { font-size: 14px; color: var(--ink); }
 nav .mg + .mg { margin-top: 16px; }
 nav .mg { display: grid; gap: 2px; }
 nav .keys { padding-top: 20px; }
-@media (max-height: 760px) { nav .keys { display: none; } nav .status { margin-top: auto; } }
+@media (max-height: 880px) { nav .keys { display: none; } nav .status { margin-top: auto; } }
 .pagepick { color: var(--title); display: inline-flex; align-items: center; gap: 12px; border: 0; background: transparent; font: 600 28px/1.2 var(--head); letter-spacing: -.4px; padding: 4px 16px; border-radius: 12px; white-space: nowrap; }
 .pagepick:not(:disabled):hover { transform: none; background: var(--soft); }
 .pagepick .chev { width: 9px; height: 9px; margin: 0 2px 5px; }
@@ -466,3 +466,25 @@ nav { --deep: color-mix(in srgb, var(--side) 76%, #000); background: radial-grad
 @keyframes drift { from { background-position: 0 0, 100% 100%, 0 0; } to { background-position: 100% 90%, 0 10%, 0 0; } }
 @media (prefers-reduced-motion: reduce) { *, ::details-content { transition: none !important; animation: none !important; } }
 .bub-row b { white-space: nowrap; }
+
+/* ---- Title you can rename in place ---- */
+nav input.brand { width: 100%; border: 1px solid transparent; background: transparent; color: #fff; padding: 4px 12px; margin: -5px 0 14px; border-radius: 8px; text-overflow: ellipsis; } nav input.brand:hover { background: rgb(255 255 255 / .1); } nav input.brand:focus { background: rgb(0 0 0 / .25); outline-color: #fff; }
+/* ---- Credit used ---- */
+.credit { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 4px; } .credit h3 { font: 600 14px/1.3 var(--font); margin: 0 0 4px; } .credit p { margin: 4px 0 12px; } .limit-ask { margin: 8px 0 0 !important; } .limit-ask label { display: flex; align-items: center; gap: 8px; } .limit-ask label span { flex: 1; } .limit-ask input { width: 112px; }
+.bill-more .bill-do { flex-wrap: wrap; }
+/* ---- Home fits the window ---- */
+.w-more { margin-right: auto; }
+@media (min-width: 1181px) and (min-height: 660px) {
+  main:has(.home) { height: 100dvh; display: flex; flex-direction: column; padding-bottom: 20px; }
+  .page-body:has(.home) { flex: 1; min-height: 0; display: flex; flex-direction: column; } .page-body:has(.home) .page-title { margin: 4px 0 16px; } .page-body:has(.home) .page-title h1 { font-size: 24px; margin: 0; } .page-body:has(.home) .lede { margin-top: 4px; }
+  .home { flex: 1; min-height: 0; grid-template-rows: repeat(2, minmax(0, 1fr)); } .home .slot { min-height: 0; grid-template-rows: minmax(0, 1fr); } .home .w { min-height: 0; overflow: hidden; } .home .w-body { overflow: hidden; } .home .w-body.all { overflow-y: auto; }
+  .home .w > .card-head { margin-bottom: 4px; } .home .w-body > svg { flex: 0 1 auto; min-height: 48px; } .home .w-bars { height: 68px; margin: 4px 0; } .home .bigline { font-size: 28px; } .home .slot.two .bigline { font-size: 24px; } .home .w .list-rank li { padding: 4px 0; } .home .w .w-foot { padding-top: 4px; }
+}
+/* ---- Year in review: a page of paper, always light ---- */
+.years li { display: grid !important; grid-template-columns: 120px 1fr auto auto; align-items: center; gap: 12px; }
+.yeardoc { outline: 0; scrollbar-width: none; --ink: #1d1e21; --muted: #5d6067; --line: #e4e4e6; --soft: #f1f1f3; --panel: #fff; --title: #1d1e21; width: min(820px, 94vw); max-height: 92vh; padding: 0 48px 48px; border: 0; border-radius: 24px; background: #fff; color: var(--ink); color-scheme: light; box-shadow: 0 32px 80px rgb(0 0 0 / .4); } .yeardoc::backdrop { background: rgb(0 0 0 / .5); }
+.yd-bar { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; margin: 0 -48px; padding: 16px 24px; background: #fff; } .yd-bar button:not(.primary) { background: #fff; }
+.yeardoc header { padding-bottom: 24px; border-bottom: 3px solid var(--accent); } .yeardoc h1 { font: 600 44px/1.1 var(--head); margin: 0 0 4px; } .yeardoc header p { margin: 0; color: var(--muted); } .yeardoc h2 { font: 600 18px/1.3 var(--head); margin: 0 0 8px; } .yeardoc section { margin-top: 28px; break-inside: avoid; } .yeardoc small { color: var(--muted); }
+.yd-nums { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; } .yd-nums div { display: grid; gap: 2px; align-content: start; } .yd-nums b { font: 600 26px/1.2 var(--head); } .yd-nums div > span { color: var(--muted); }
+.yd-cat { display: grid; grid-template-columns: 170px 1fr 80px 72px; gap: 16px; align-items: center; padding: 4px 0; } .yd-cat b, .yd-cat small { text-align: right; } .yd-two { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+@media print { @page { margin: 14mm; } body > :not(.yeardoc) { display: none !important; } body { background: #fff; } .yd-bar { display: none; } .yeardoc { position: static; width: auto; max-width: none; max-height: none; overflow: visible; margin: 0; padding: 0; box-shadow: none; border-radius: 0; } .yeardoc * { print-color-adjust: exact; } }
