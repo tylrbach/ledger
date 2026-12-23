@@ -118,3 +118,30 @@ export function dragBoxes(app, onSwap) {
     addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   });
 }
+
+// Scroll past the end of a page and its cards stretch away from that edge, then settle back, the way lists do on Apple devices.
+// Each wheel step adds pull, every frame lets most of it go, so it follows the hand, never sticks, and can be caught at any moment.
+export function rubber() {
+  let pull = 0, axis = 'y', cards = null, frame = 0;
+  const canMove = (el, d, x) => (x ? (d < 0 ? el.scrollLeft > 0 : el.scrollLeft + el.clientWidth < el.scrollWidth - 1) : d < 0 ? el.scrollTop > 0 : el.scrollTop + el.clientHeight < el.scrollHeight - 1);
+  const collect = () => {
+    const all = [...document.querySelectorAll('.page-body .card')].filter((c) => !c.parentElement.closest('.card')), loose = [...document.querySelectorAll('.page-body > *')].filter((e) => !e.matches('.card') && !e.querySelector('.card'));
+    return [...all, ...loose].map((el) => { const r = el.getBoundingClientRect(); return { el, x: (r.left + r.width / 2) / innerWidth, y: (r.top + r.height / 2) / innerHeight, seen: r.bottom > -200 && r.top < innerHeight + 200 }; }).filter((c) => c.seen);
+  };
+  const stop = () => { cards?.forEach((c) => { c.el.style.translate = ''; }); cards = null; pull = 0; frame = 0; document.querySelector('main')?.classList.remove('pulling'); };
+  const tick = () => {
+    pull *= 0.86; if (Math.abs(pull) < 0.8) return stop();
+    const off = Math.sign(pull) * 90 * (1 - 1 / (Math.abs(pull) / 260 + 1)); // the further it goes, the harder it gets
+    for (const c of cards) { const p = Math.max(0, Math.min(1, axis === 'y' ? c.y : c.x)), far = off > 0 ? p : 1 - p, v = `${(off * (0.35 + 0.65 * far)).toFixed(1)}px`; c.el.style.translate = axis === 'y' ? `0 ${v}` : v; } // cards far from the edge travel most, so the gaps open up
+    frame = requestAnimationFrame(tick);
+  };
+  addEventListener('wheel', (e) => {
+    if (e.ctrlKey || still() || e.target.closest?.('dialog, nav, [popover]') || document.body.classList.contains('is-dragging')) return;
+    const x = Math.abs(e.deltaX) > Math.abs(e.deltaY), d = (x ? e.deltaX : e.deltaY) * (e.deltaMode ? 16 : 1); if (!d) return;
+    for (let el = e.target; el && el !== document.body; el = el.parentElement) if (/auto|scroll/.test(getComputedStyle(el)[x ? 'overflowX' : 'overflowY']) && canMove(el, d, x)) return;
+    if (canMove(document.scrollingElement, d, x)) return;
+    if (cards && axis !== (x ? 'x' : 'y')) { if (Math.abs(pull) > 20) return; stop(); }
+    if (!cards) { axis = x ? 'x' : 'y'; cards = collect(); document.querySelector('main')?.classList.add('pulling'); }
+    pull -= Math.max(-120, Math.min(120, d)); frame ||= requestAnimationFrame(tick);
+  }, { passive: true });
+}

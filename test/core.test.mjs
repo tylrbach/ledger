@@ -1,7 +1,7 @@
 // Run: node --test test/   (fixtures are made up; never put real data in this repo)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { review, creditUsed, rollCard, setPoint, scoreBand, defaultState, parseBankCsv, importKeys, classify, learn, merchantKey, summarize, didYouMean, groupNights, toCents, slug, flow, suggest, attention, applyUpdate, isState, isoDay, repeats, nextDate, sources, readCsv, readRows, toDate, valueAt, worthAt, putIn, ruleAmount, targetStatus, goalStatus, account, addDays, monday, upcoming, forecast, safeToSpend, recap, noSpend, onThisDay } from '../js/core.js';
+import { readShot, twin, review, creditUsed, rollCard, setPoint, scoreBand, defaultState, parseBankCsv, importKeys, classify, learn, merchantKey, summarize, didYouMean, groupNights, toCents, slug, flow, suggest, attention, applyUpdate, isState, isoDay, repeats, nextDate, sources, readCsv, readRows, toDate, valueAt, worthAt, putIn, ruleAmount, targetStatus, goalStatus, account, addDays, monday, upcoming, forecast, safeToSpend, recap, noSpend, onThisDay } from '../js/core.js';
 
 const CHK = `Account Number,Transaction Description,Transaction Date,Transaction Type,Transaction Amount,Balance
 1111,Deposit from ACME CO PAYROLL,12/18/26,Credit,1000.50,2000
@@ -254,4 +254,19 @@ test('month and year reviews compare with the same stretch before and leave quie
   assert.equal(go('2025', '2026-03-10').was, null); assert.equal(go('2024', '2026-03-10'), null);
   const f = go('2026-02', '2026-03-10'); assert.deepEqual([f.partial, f.to, f.bars.length, f.s.spending, f.was.spending], [false, '2026-02-28', 4, 90000, 50000]);
   const j = go('2026-01', '2026-03-10'); assert.equal(j.bars.reduce((a, b) => a + b.spending, 0), 50000);
+});
+test('a screenshot gives purchases with their dates, and the balance with pending purchases beside it', () => {
+  const now = new Date(2026, 4, 10, 9, 0), read = (l) => readShot(l.join('\n'), now), short = (r) => r.rows.map((x) => [x.raw, x.amt, x.date, x.dir]);
+  const below = read(['Current balance', '$10.00', 'Available credit $490 ®', 'This month', '$0.00', '& Corner Shop $18.40 >', 'Pending', '12 hours ago', '@ Book Barn $1,204.30 >', 'Yesterday', 'Home Rewards']);
+  assert.deepEqual(short(below), [['Corner Shop', 1840, '2026-05-09', 'out'], ['Book Barn', 120430, '2026-05-09', 'out']]);
+  assert.deepEqual([below.kind, below.balance], ['card', { label: 'Current balance', v: 1000, pending: 1840 }]);
+  const above = read(['Available balance $80.00', 'Friday, May 8', 'Corner Shop -$4.00', 'Dec 30', 'Refund Book Barn $9.99', 'Pay Co +$500.00 $580.00', 'Total $5.00']);
+  assert.deepEqual(short(above), [['Corner Shop', 400, '2026-05-08', 'out'], ['Refund Book Barn', 999, '2025-12-30', 'in'], ['Pay Co', 50000, '2025-12-30', 'in']]);
+  assert.deepEqual(short(read(['05/02/26 8-Ball Cafe 3.50', 'Corner Shop', '$8.00'])), [['8-Ball Cafe', 350, '2026-05-02', 'out'], ['Corner Shop', 800, '2026-05-10', 'out']]);
+  assert.deepEqual([read(['hello', '12:30']).rows, read(['hello']).balance], [[], undefined]);
+});
+test('a purchase seen in a screenshot is matched to the same one from a file, once', () => {
+  const st = defaultState(), used = new Set(), d = { amt: 500, date: '2026-05-03', type: 'n' }; st.txns.push({ id: 'a', amt: 500, date: '2026-05-01', type: 'n', acct: 'card' });
+  assert.equal(twin(st, d, true).id, 'a'); assert.equal(twin(st, d, false), undefined); used.add('a'); assert.equal(twin(st, d, true, used), undefined);
+  st.txns[0].acct = 'shot'; assert.equal(twin(st, d, false).id, 'a'); assert.equal(twin(st, { ...d, date: '2026-05-09' }, true), undefined);
 });

@@ -144,6 +144,46 @@ export function readRows(body, f) {
   }).filter((r) => r.date && r.amt);
 }
 
+// ---------- screenshots ----------
+const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' '), DAYS = 'sun mon tue wed thu fri sat'.split(' ');
+// The date written in a line of a screenshot: {date, rest: the line without it}, or null. now is when the picture was taken.
+function shotDate(line, now) {
+  const back = (n) => isoDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - n)), hit = (m, date) => date && { date, rest: line.replace(m[0], ' ') };
+  const near = (mo, d, y) => { if (y) return toDate(`${mo}/${d}/${y}`); const t = toDate(`${mo}/${d}/${now.getFullYear()}`); return t > back(-1) ? toDate(`${mo}/${d}/${now.getFullYear() - 1}`) : t; };
+  let m = line.match(/\b(\d+)\s*(min|minute|hour|hr|day|week)s?\s+ago\b/i); if (m) return hit(m, isoDay(new Date(now - m[1] * { m: 6e4, h: 36e5, d: 864e5, w: 6048e5 }[m[2][0].toLowerCase()])));
+  if ((m = line.match(/\b(?:(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?,?\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+(\d{4})\b)?/i))) return hit(m, near(MONTHS.indexOf(m[1].toLowerCase()) + 1, m[2], m[3]));
+  if ((m = line.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?\b/))) return hit(m, near(m[1], m[2], m[3]));
+  if ((m = line.match(/^\W*(today|yesterday)\b/i))) return hit(m, back(/^t/i.test(m[1]) ? 0 : 1));
+  if ((m = line.match(/^\W*(sun|mon|tues?|wed|thu|fri|sat)[a-z]*day\W*$/i))) return hit(m, back((now.getDay() - DAYS.indexOf(m[1].slice(0, 3).toLowerCase()) + 7) % 7 || 7));
+  return null;
+}
+const SUMMARY = /balance|available|credit limit|\btotal\b|subtotal|\bdue\b|minimum|this (week|month|year)|last (week|month|year)|\bspen[dt]\b|rewards? (earned|balance)|cash ?back|\blimit\b|you owe|account value/i;
+// The words of a screenshot -> {rows: purchases, like the rows of a bank file, balance: {label, v, pending}, kind}. A line with an amount is a purchase
+// named by the words before it (or the line above); its date is the heading above it, or else the lines below it.
+export function readShot(text, now = new Date()) {
+  const lines = text.split('\n').map((x) => x.trim()).filter(Boolean), found = [], balances = [];
+  const clean = (x) => { const w = x.trim().split(/\s+/); while (w.length > 1 && /^([^A-Za-z0-9]+|[a-z])$/.test(w[0])) w.shift(); return w.join(' ').replace(/[^A-Za-z0-9.)]+$/, ''); }, words = (x) => (x.match(/[A-Za-z]/g) || []).length >= 2;
+  const amount = (l) => l.match(/(^|[\s(])([+\-−–]?)\s?\$?\s?([+\-−–]?)(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})(?![\d.])/);
+  lines.forEach((l, i) => {
+    const m = amount(l); if (!m) return;
+    const v = toCents(m[4] + '.' + m[5]), own = shotDate(l.slice(0, m.index), now); let label = clean(own ? own.rest : l.slice(0, m.index));
+    if (!words(label)) { const up = lines[i - 1] || ''; label = i && !amount(up) && !shotDate(up, now) ? clean(up) : ''; }
+    if (!words(label)) return;
+    if (SUMMARY.test(label)) { if (/balance|you owe|account value/i.test(label)) balances.push({ label, v: /[-−–]/.test(m[2] + m[3]) ? -v : v }); return; }
+    if (v) found.push({ i, raw: label, amt: v, dir: (m[2] + m[3]).includes('+') || /refund|deposit|payroll/i.test(label) ? 'in' : 'out', date: own?.date });
+  });
+  const heads = lines.map((l, i) => { const d = !amount(l) && shotDate(l, now); return d && !words(d.rest.replace(/\b(pending|posted|at|am|pm)\b/gi, '')) ? { i, date: d.date } : null; }).filter(Boolean), above = found.length && heads.some((h) => h.i < found[0].i);
+  const rows = found.map((f, n) => {
+    const below = lines.slice(f.i + 1, found[n + 1]?.i ?? f.i + 5), date = f.date || (above ? heads.filter((h) => h.i < f.i).pop()?.date : below.map((l) => shotDate(l, now)?.date).find(Boolean));
+    return { acct: 'shot', date: date || isoDay(now), dated: !!date, raw: f.raw, amt: f.amt, dir: f.dir, cat: '', pending: [lines[f.i], ...below].some((l) => /\bpending\b/i.test(l)) };
+  });
+  const rank = (b) => (/current/i.test(b.label) ? 0 : /available|statement/i.test(b.label) ? 2 : 1), balance = balances.sort((x, y) => rank(x) - rank(y))[0], kind = /credit/i.test(text) ? 'card' : /brokerage|invest|portfolio/i.test(text) ? 'invest' : 'cash';
+  if (balance) balance.pending = kind === 'card' ? rows.reduce((t, x) => t + (x.pending ? (x.dir === 'out' ? x.amt : -x.amt) : 0), 0) : 0; // cards leave pending purchases out of the balance
+  return { rows, balance, kind };
+}
+// A transaction you already have that looks like this one, when either of them came from a screenshot.
+export const twin = (st, d, shot, used = new Set()) => st.txns.find((t) => !used.has(t.id) && t.amt === d.amt && (shot || t.acct === 'shot') && Math.abs(daysBetween(t.date, d.date)) <= 4 && (t.type === 'n') === (d.type === 'n'));
+
 // Stable key per bank row; the counter keeps identical same-day charges distinct.
 export function importKeys(rows) {
   const n = {};
@@ -497,7 +537,8 @@ export function noSpend(st, list, reps, now) {
   const skip = billNames(reps), ym = now.slice(0, 7), newest = list.reduce((a, t) => (t.date <= now && t.date > a ? t.date : a), ''), spent = new Set(list.filter((t) => t.type === 'n' && isSpend(st, t) && !skip.has(t.desc)).map((t) => t.date));
   const days = []; for (let d = ym + '-01'; d <= newest; d = addDays(d, 1)) days.push({ date: d, free: !spent.has(d) });
   let run = 0, best = 0; for (const d of days) { run = d.free ? run + 1 : 0; best = Math.max(best, run); }
-  return { days, free: days.filter((d) => d.free).length, best };
+  const since = list.reduce((a, t) => (t.date < a ? t.date : a), '9'), all = []; for (let d = newest; d && d >= since && all.length < 400; d = addDays(d, -1)) all.unshift({ date: d, free: !spent.has(d) });
+  return { days, all, free: days.filter((d) => d.free).length, best };
 }
 // Purchases on this date in earlier years, or the nearest day within three when there were none.
 export function onThisDay(st, list, now) {
