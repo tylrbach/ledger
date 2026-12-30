@@ -342,12 +342,13 @@ export function suggest(st, back, paid, n = 6) {
 }
 // The one purchase a payment to you is most likely for, or null: the exact amount, then a shared word, then an even split.
 export function likely(st, back, paid) {
-  const words = (s) => (s || '').toLowerCase().match(/[a-z]{4,}/g) || [], mine = new Set(words(back.desc)); let best = null;
+  const words = (s) => (s || '').toLowerCase().match(/[a-z]{4,}/g) || [], mine = new Set(words(back.desc)), said = ` ${back.who || ''} ${back.desc || ''} `.toLowerCase(); let best = null;
   for (const p of st.txns) {
     if (!isPurchase(st, p)) continue;
-    const days = daysBetween(p.date, back.date), open = p.amt - (paid[p.id] || 0); if (days < -3 || days > 60 || open <= 0) continue;
+    const days = daysBetween(p.date, back.date), open = p.amt - (paid[p.id] || 0), due = p.owe ? p.owe.amt - (paid[p.id] || 0) : 0; if (days < -3 || days > (due > 0 ? 365 : 60) || open <= 0) continue;
+    const waited = due > 0 && (due === back.amt || (p.owe.who.toLowerCase().match(/\p{L}{3,}/gu) || []).some((w) => said.includes(w))); // you marked it as waiting on payback
     const share = back.amt % 100 ? [2, 3, 4, 5].find((k) => Math.abs(p.amt / k - back.amt) <= 2) : 0;
-    const rank = open === back.amt ? 0 : open * 1.1 >= back.amt && words(p.desc).some((w) => mine.has(w)) ? 1 : share && open >= back.amt - 2 ? 2 : 3;
+    const rank = waited ? (due === back.amt ? -2 : -1) : open === back.amt ? 0 : open * 1.1 >= back.amt && words(p.desc).some((w) => mine.has(w)) ? 1 : share && open >= back.amt - 2 ? 2 : 3;
     if (rank < 3 && (!best || rank < best.rank || (rank === best.rank && Math.abs(days) < best.days))) best = { p, open, rank, days: Math.abs(days), share: rank === 2 ? share : 0 };
   }
   return best;
@@ -655,4 +656,65 @@ function shade(hex, f) {
   const n = parseInt(hex.slice(1), 16); const ch = [n >> 16, (n >> 8) & 255, n & 255]
     .map((c) => Math.round(f < 0 ? c * (1 + f) : c + (255 - c) * f));
   return '#' + ch.map((c) => c.toString(16).padStart(2, '0')).join('');
+}
+
+// What changed since a moment (ms): transactions added, paydays in, bills that never showed up, limits passed, net worth.
+export function whatsNew(st, list, reps, targets, at, now = isoDay()) {
+  const day = isoDay(new Date(at)), added = (t) => { const ms = parseInt(t.id.slice(1, 9), 36); return t.id.length > 11 && ms > at && ms <= Date.now(); }; // ids carry the time they were made
+  const fresh = st.txns.filter(added), ids = new Set(fresh.map((t) => t.id)), before = list.filter((t) => !ids.has(t.id));
+  const over = (l, t) => targetStatus(l, t, now, false).state === 'over', was = worthAt(st.accounts || [], day), is = worthAt(st.accounts || [], now);
+  return {
+    fresh, spent: fresh.reduce((a, t) => a + (t.type === 'n' && isSpend(st, t) ? t.amt : 0), 0),
+    paid: reps.filter((r) => r.as === 'pay' && ids.has(r.last.id)).map((r) => r.last),
+    late: reps.filter((r) => r.as !== 'pay' && r.as !== 'ask' && !r.stopped && r.next >= day && r.next < now),
+    over: targets.filter((t) => groupOf(st, t.spec) && groupOf(st, t.spec).kind !== 'income' && over(list, t) && !over(before, t)),
+    worth: was !== null && is !== null ? is - was : 0,
+  };
+}
+
+// The transactions as a spreadsheet. Text a spreadsheet would run as a formula is kept as text.
+export function toCsv(st, txns, paid = {}) {
+  const cell = (v) => { let x = String(v ?? ''); if (typeof v === 'string' && /^[=+\-@\t\r]/.test(x)) x = "'" + x; return /[",\n\r]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
+  const name = new Map(st.txns.map((t) => [t.id, t.desc])), kinds = { n: 'Regular', back: 'Repayment', inv: 'Invested' };
+  const rows = txns.map((t) => {
+    const g = groupOf(st, t.spec), plus = t.type === 'back' || g?.kind === 'income', c = (v) => Number((v / 100).toFixed(2));
+    return [t.date, t.desc, kinds[t.type], specById(st, t.spec)?.name || '', t.type === 'inv' ? '' : g?.name || '', c(plus ? t.amt : -t.amt), paid[t.id] ? c(paid[t.id]) : '', (t.links || []).map((l) => name.get(l.id)).filter(Boolean).join('; '), t.raw || ''];
+  });
+  return [['Date', 'Description', 'Type', 'Category', 'Group', 'Amount', 'Paid back to you', 'Repayment for', 'Bank text'], ...rows].map((x) => x.map(cell).join(',')).join('\r\n');
+}
+
+// Purchases you marked as waiting on payback, with what is still missing. A matched repayment lowers it, and it drops off at zero.
+export const owedToYou = (st, paid) => st.txns.filter((t) => t.owe && isPurchase(st, t)).map((t) => ({ t, who: t.owe.who, left: Math.min(t.amt, t.owe.amt) - (paid[t.id] || 0) })).filter((x) => x.left > 0).sort((a, b) => a.t.date.localeCompare(b.t.date));
+
+// Your cash for the next n days: paychecks in, bills out, and card spending out on the day the card is paid.
+// shortcut: every card is paid off in full on the same day; split them once a second card's payments are in the data.
+export function lowestAhead(st, list, reps, now, n = 30) {
+  const cash = (st.accounts || []).filter((a) => a.kind === 'cash').map((a) => valueAt(a.points, now)).filter(Boolean); if (!cash.length) return null;
+  const cards = (st.accounts || []).filter((a) => a.kind === 'card'), end = addDays(now, n), { daily } = forecast(st, list, reps, now);
+  const pays = [...new Set(st.seen.filter((k) => /^card\|.*(PYMT|PAYMENT).*\|in#/i.test(k)).map((k) => k.split('|')[1]))].sort().slice(-7), gap = pays.length > 2 ? median(pays.slice(1).map((d, i) => daysBetween(pays[i], d))) : 0;
+  let next = gap ? pays[pays.length - 1] : ''; while (gap && next <= now) next = addDays(next, gap);
+  let v = cash.reduce((a, p) => a + p.v, 0), owed = cards.reduce((a, c) => a + (valueAt(c.points, now)?.v || 0), 0);
+  const due = upcoming(reps, end).filter((x) => x.r.as !== 'pay' || x.date > now), days = [{ date: now, v, why: [] }];
+  if (!gap) { v -= owed; owed = 0; } // no payments seen yet: count what you owe as gone, so the guess is on the careful side
+  for (let i = 1; i <= n; i++) {
+    const date = addDays(now, i), why = [];
+    for (const x of due) if (x.date === date || (i === 1 && x.date <= now)) { // a late bill could land any day
+      if (x.r.as === 'pay') v += x.r.amt; else if (gap && x.r.last.acct === 'card') owed += x.r.amt; else v -= x.r.amt;
+      why.push({ name: x.r.desc, amt: x.r.as === 'pay' ? x.r.amt : -x.r.amt, r: x.r, card: x.r.as !== 'pay' && !!gap && x.r.last.acct === 'card' });
+    }
+    if (gap) owed += daily; else v -= daily;
+    if (date === next) { v -= owed; why.push({ name: 'Card payment', amt: -owed }); owed = 0; next = addDays(next, gap); }
+    days.push({ date, v, why });
+  }
+  return { days, low: days.slice(1).reduce((a, d) => (d.v < a.v ? d : a)), daily, cards: !!gap };
+}
+
+// What made a month or year different from usual. others: the periods to average; cut: only days up to this one (for a period still running).
+export function whyDifferent(st, list, cur, others, cut = '') {
+  if (!others.length) return null;
+  const at = cur.length + 1, sum = (p) => { const by = {}; for (const t of list) if (t.date.startsWith(p) && (!cut || t.date.slice(at) <= cut) && isSpend(st, t)) by[t.spec] = (by[t.spec] || 0) + net(t); return by; };
+  const mine = sum(cur), past = others.map(sum), top = {};
+  for (const t of list) if (t.type === 'n' && t.date.startsWith(cur) && (!cut || t.date.slice(at) <= cut) && t.amt > (top[t.spec]?.amt || 0)) top[t.spec] = t;
+  const rows = [...new Set([mine, ...past].flatMap(Object.keys))].map((id) => { const v = mine[id] || 0, usual = Math.round(past.reduce((a, b) => a + (b[id] || 0), 0) / past.length); return { id, v, usual, d: v - usual, top: top[id] }; }).filter((x) => x.d).sort((a, b) => Math.abs(b.d) - Math.abs(a.d));
+  return { rows, d: rows.reduce((a, x) => a + x.d, 0) };
 }

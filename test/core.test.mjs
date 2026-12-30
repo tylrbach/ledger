@@ -1,7 +1,7 @@
 // Run: node --test test/   (fixtures are made up; never put real data in this repo)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { likely, mergeVenmo, venmoFor, fitDir, readShot, twin, review, creditUsed, rollCard, setPoint, scoreBand, defaultState, parseBankCsv, importKeys, classify, learn, merchantKey, summarize, didYouMean, groupNights, toCents, slug, flow, suggest, attention, applyUpdate, isState, isoDay, repeats, nextDate, sources, readCsv, readRows, toDate, valueAt, worthAt, putIn, ruleAmount, targetStatus, goalStatus, account, addDays, monday, upcoming, forecast, safeToSpend, recap, noSpend, onThisDay } from '../js/core.js';
+import { owedToYou, lowestAhead, whyDifferent, toCsv, whatsNew, likely, mergeVenmo, venmoFor, fitDir, readShot, twin, review, creditUsed, rollCard, setPoint, scoreBand, defaultState, parseBankCsv, importKeys, classify, learn, merchantKey, summarize, didYouMean, groupNights, toCents, slug, flow, suggest, attention, applyUpdate, isState, isoDay, repeats, nextDate, sources, readCsv, readRows, toDate, valueAt, worthAt, putIn, ruleAmount, targetStatus, goalStatus, account, addDays, monday, upcoming, forecast, safeToSpend, recap, noSpend, onThisDay } from '../js/core.js';
 
 const CHK = `Account Number,Transaction Description,Transaction Date,Transaction Type,Transaction Amount,Balance
 1111,Deposit from ACME CO PAYROLL,12/18/26,Credit,1000.50,2000
@@ -316,4 +316,36 @@ test('likely finds the purchase a payment was for', () => {
 test('screenshots: an ad is not a purchase, and an unreadable amount is asked about', () => {
   const r = readShot('Big Bank Card, earn up to $900 in travel value 6.10\nCorner Shop $8S.40\nMarch 3\nCorner Shop $4.20\nMarch 2', new Date(2026, 2, 5));
   assert.deepEqual(r.rows.map((x) => [x.raw, x.amt, x.date]), [['Corner Shop', 0, '2026-03-03'], ['Corner Shop', 420, '2026-03-02']]);
+});
+test('spreadsheet export: signs, quotes, and nothing that runs as a formula', () => {
+  const st = defaultState(); st.txns = [{ id: 'a', date: '2026-03-01', desc: '=SUM(A1)', type: 'n', spec: slug('Shopping'), amt: 1050, raw: 'SHOP, "BIG"' }, { id: 'b', date: '2026-03-02', desc: 'Sam', type: 'back', spec: '', amt: 500, links: [{ id: 'a', amt: 500 }] }, { id: 'c', date: '2026-03-03', desc: 'Pay', type: 'n', spec: slug('Salary'), amt: 9900 }];
+  const [head, a, b, c] = toCsv(st, st.txns, { a: 500 }).split('\r\n'); assert.equal(head.split(',').length, 9);
+  assert.match(a, /^2026-03-01,'=SUM\(A1\),Regular,Shopping,.*,-10\.5,5,,"SHOP, ""BIG"""$/); assert.match(b, /,Repayment,,,5,,'=SUM\(A1\),$/); assert.match(c, /,99,,,$/);
+});
+test('new since last time: only what was added, passed or missed after it', () => {
+  const st = defaultState(), at = Date.now() - 864e5, id = (ms) => 't' + ms.toString(36) + 'abcd', now = '2026-03-10', food = slug('Groceries');
+  st.txns = [{ id: id(at - 5000), date: '2026-03-01', desc: 'Old', type: 'n', spec: food, amt: 6000 }, { id: id(at + 5000), date: '2026-03-02', desc: 'New', type: 'n', spec: food, amt: 5000 }];
+  const lim = { spec: food, per: 'month', rule: 'fixed', amt: 10000 }, n = whatsNew(st, st.txns, [], [lim], at, now);
+  assert.deepEqual([n.fresh.map((t) => t.desc), n.spent, n.over.length], [['New'], 5000, 1]);
+  assert.equal(whatsNew(st, st.txns, [], [{ ...lim, amt: 5500 }], at, now).over.length, 0); // it was already over
+});
+test('who owes you: shrinks with each repayment, clears when paid, and is suggested first', () => {
+  const st = defaultState(); st.txns = [{ id: 'a', date: '2026-01-05', desc: 'Cabin', type: 'n', spec: slug('Shopping'), amt: 20000, owe: { who: 'Ann', amt: 15000 } }, { id: 'b', date: '2026-03-01', desc: 'Lamp', type: 'n', spec: slug('Shopping'), amt: 7000 }];
+  assert.equal(owedToYou(st, {})[0].left, 15000); assert.equal(owedToYou(st, { a: 6000 })[0].left, 9000); assert.equal(owedToYou(st, { a: 15000 }).length, 0);
+  const back = { desc: '', amt: 7000, date: '2026-03-02' };
+  assert.equal(likely(st, { ...back, who: 'Ann Example: “cabin”' }, {}).p.id, 'a'); assert.equal(likely(st, back, {}).p.id, 'b'); assert.equal(likely(st, { ...back, amt: 15000 }, {}).p.id, 'a');
+});
+test('lowest day: bills leave on their day, card spending on the day the card is paid', () => {
+  const st = defaultState(); st.accounts = [{ id: 'c', kind: 'cash', points: { '2026-03-01': 100000 } }, { id: 'k', kind: 'card', points: { '2026-03-01': 20000 } }];
+  const rep = (desc, as, next, amt, acct) => ({ desc, as, next, amt, every: 'month', last: { acct } }), reps = [rep('Rent', 'bill', '2026-03-05', 70000), rep('Net', 'bill', '2026-03-04', 3000, 'card'), rep('Job', 'pay', '2026-03-12', 90000)];
+  let x = lowestAhead(st, [], reps, '2026-03-01', 20); assert.deepEqual([x.low.date, x.low.v], ['2026-03-05', 7000]); // no card payments seen: what you owe counts right away
+  st.seen = ['2026-01-24', '2026-02-07', '2026-02-21'].map((d) => `card|${d}|AUTOPAY PYMT|5000|in#1`);
+  x = lowestAhead(st, [], reps, '2026-03-01', 20); assert.deepEqual([x.low.date, x.low.v, x.days[6].v, x.days[11].v], ['2026-03-07', 7000, 7000, 97000]);
+  assert.equal(lowestAhead({ ...st, accounts: [] }, [], reps, '2026-03-01'), null);
+});
+test('why a month was different: adds up, and stops at the same day', () => {
+  const st = defaultState(), t = (date, spec, amt, type = 'n') => ({ id: date + spec, date, desc: 'x', type, spec: slug(spec), amt });
+  const list = [t('2026-01-03', 'Groceries', 4000), t('2026-01-20', 'Dining', 9000), t('2026-02-03', 'Groceries', 6000), t('2026-03-02', 'Shopping', 30000), t('2026-03-02', 'Shopping', 10000, 'back'), t('2026-03-04', 'Groceries', 5000)];
+  const x = whyDifferent(st, list, '2026-03', ['2026-01', '2026-02'], '10'); assert.deepEqual(x.rows.map((r) => [r.id, r.d]), [[slug('Shopping'), 20000]]); assert.equal(x.d, 20000);
+  assert.equal(whyDifferent(st, list, '2026-03', ['2026-01', '2026-02']).d, 25000 - 9500); assert.equal(whyDifferent(st, list, '2026-03', []), null);
 });
