@@ -181,8 +181,10 @@ export function readShot(text, now = new Date()) {
   if (balance) balance.pending = kind === 'card' ? rows.reduce((t, x) => t + (x.pending ? (x.dir === 'out' ? x.amt : -x.amt) : 0), 0) : 0; // cards leave pending purchases out of the balance
   return { rows, balance, kind };
 }
-// A transaction you already have that looks like this one, when either of them came from a screenshot.
-export const twin = (st, d, shot, used = new Set()) => st.txns.find((t) => !used.has(t.id) && t.amt === d.amt && (shot || t.acct === 'shot') && Math.abs(daysBetween(t.date, d.date)) <= 4 && (t.type === 'n') === (d.type === 'n'));
+// A transaction you already have that looks like this one, when either of them was typed by hand or came from a screenshot (bank rows carry acct 'chk', 'card' or 'x-…').
+// Money in never matches money out: a payback often has the same amount as the purchase it is for.
+const comesIn = (st, t) => t.type === 'back' || groupOf(st, t.spec)?.kind === 'income';
+export const twin = (st, d, shot, used = new Set()) => st.txns.find((t) => !used.has(t.id) && t.amt === d.amt && (shot || !t.acct || t.acct === 'shot') && Math.abs(daysBetween(t.date, d.date)) <= 4 && (t.type === 'inv') === (d.type === 'inv') && (t.type === 'inv' || comesIn(st, t) === (d.dir === 'in')));
 
 // Stable key per bank row; the counter keeps identical same-day charges distinct.
 export function importKeys(rows) {
@@ -190,7 +192,7 @@ export function importKeys(rows) {
   return rows.map((r) => { const b = `${r.acct}|${r.date}|${r.raw}|${r.amt}|${r.dir}`; n[b] = (n[b] || 0) + 1; return `${b}#${n[b]}`; });
 }
 
-// "Debit Card Purchase - TST* THE LIBRARY SP 123" -> "THE LIBRARY SP"
+// "Debit Card Purchase - TST* THE ANCHOR SP 123" -> "THE ANCHOR SP"
 export function merchantKey(raw) {
   return raw.toUpperCase()
     .replace(/^(DEBIT CARD PURCHASE|DIGITAL CARD PURCHASE|WITHDRAWAL FROM|DEPOSIT FROM)\s*-?\s*/, '')
@@ -320,7 +322,7 @@ export function attention(st) {
 }
 
 // ---------- bills, subscriptions and paydays ----------
-const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+export const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
 const median = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
 const EVERY = [['week', 7, 1], ['2 weeks', 14, 2], ['month', 30.4, 5], ['year', 365, 15]]; // name, days, how far off it may be
 // The next time something that repeats is due after a date.
@@ -372,8 +374,11 @@ export function repeats(st, now = isoDay()) {
 export const perMonth = (r) => Math.round(r.amt * { week: 52 / 12, '2 weeks': 26 / 12, month: 1, year: 1 / 12 }[r.every]);
 
 // ---------- files ----------
+// Ids and colors go straight into the page, so a file with anything else in them is refused.
+const plainId = (x) => /^[\w-]+$/.test(x?.id), plainColor = (x) => !x.color || /^#[0-9a-f]{6}$/i.test(x.color);
 export const isState = (b) => !!b && typeof b === 'object' && ['groups', 'specs', 'txns', 'seen'].every((k) => Array.isArray(b[k])) && !!b.settings && !!b.rules && !!b.ask
-  && b.txns.every((t) => t && t.id && /^\d{4}-\d\d-\d\d$/.test(t.date) && Number.isInteger(t.amt) && ['n', 'back', 'inv'].includes(t.type));
+  && [...b.groups, ...b.specs].every((x) => plainId(x) && plainColor(x))
+  && b.txns.every((t) => plainId(t) && /^\d{4}-\d\d-\d\d$/.test(t.date) && Number.isInteger(t.amt) && ['n', 'back', 'inv'].includes(t.type));
 // m.replace lets an update correct an earlier match.
 export const canMatch = (b, m) => b?.type === 'back' && (!b.links || (!!m.replace && JSON.stringify(b.links) !== JSON.stringify(m.links)));
 // An update file adds transactions, matches repayments and adds import rules. Applying it twice changes nothing.
@@ -444,7 +449,7 @@ export function putIn(st, day) {
 }
 
 // ---------- goals and limits ----------
-const addMonths = (ym, n) => { const d = new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+export const addMonths = (ym, n) => { const d = new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 export const LIMIT_RULES = { fixed: 'My own amount', usual: 'My usual', less10: '10% less than usual', last: 'No more than last month', lastyear: 'Same month last year', best: 'My best recent month' };
 export const EARN_RULES = { fixed: 'My own amount', usual: 'My usual', more10: '10% more than usual', last: 'At least last month', lastyear: 'Same month last year', best: 'My best recent month' };
 const net = (t) => (t.type === 'back' ? -t.amt : t.amt);
@@ -580,7 +585,7 @@ export const inMonth = (ym) => (t) => t.date.startsWith(ym);
 export const inYear = (y) => (t) => t.date.startsWith(String(y));
 export function months(st) { return [...new Set(st.txns.map((t) => t.date.slice(0, 7)))].sort(); }
 
-// Collapse same-description charges on the same or next day ("The Library x5").
+// Collapse same-description charges on the same or next day ("The Anchor x5").
 export function groupNights(sorted) {
   const out = [];
   for (const t of sorted) {

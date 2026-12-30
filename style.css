@@ -168,7 +168,6 @@ button:not(:disabled):hover, nav a:hover, .pagepick:hover, select.periodpick:hov
 tr.click:hover td { font-weight: 600; }
 .chips button:hover { border-color: var(--c, var(--accent)); }
 .chips button.on { border-color: var(--c, var(--accent)); color: var(--ink); background: color-mix(in srgb, var(--c, var(--accent)) 14%, var(--panel)); font-weight: 600; }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
 /* Savings bubble */
 .ring-row { display: flex; gap: 20px; align-items: center; }
@@ -328,7 +327,6 @@ tr.returning { animation: from-left .4s cubic-bezier(.2, .9, .25, 1.15); }
 .m-share { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 99px; background: color-mix(in srgb, var(--m-income) 18%, transparent); }
 .m-side { display: flex; flex-direction: column; gap: 8px; } .m-side p { margin: 0; } .m-side .link { text-align: left; }
 .m-amt { display: flex; justify-content: space-between; align-items: center; gap: 12px; } .m-amt input { width: 96px; text-align: right; }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
 /* ---- Drop-downs: every list uses the page's own font and shape ---- */
 select:not([multiple]), select:not([multiple])::picker(select) { appearance: base-select; }
@@ -401,7 +399,6 @@ nav .keys { padding-top: 20px; }
 .bc-marks i, .bc-key i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; border: 1.6px solid var(--c); } .bc-key i { margin-right: 8px; }
 i.bill { --c: var(--m-spending); } i.sub { --c: var(--m-discretionary); } i.pay { --c: var(--m-income); } i.done { background: var(--c); }
 .bc-key { flex-wrap: wrap; gap: 8px 16px; }
-@media (prefers-reduced-motion: reduce) { *, ::picker(select) { transition: none !important; animation: none !important; } }
 .bill-cal + .hint { margin-top: 12px; }
 
 /* ---- Import guides and places ---- */
@@ -463,7 +460,7 @@ details { interpolate-size: allow-keywords; } details::details-content { height:
 /* The menu's color drifts slowly, in small steps so it costs next to nothing. */
 nav { --deep: color-mix(in srgb, var(--side) 76%, #000); background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 34%, var(--deep)), transparent) 0 0 / 200% 70% no-repeat, radial-gradient(closest-side, color-mix(in srgb, var(--m-invested) 26%, var(--deep)), transparent) 100% 100% / 220% 60% no-repeat, linear-gradient(170deg, var(--side), var(--deep)); animation: drift 40s steps(400) var(--t, 0s) infinite alternate; }
 @keyframes drift { from { background-position: 0 0, 100% 100%, 0 0; } to { background-position: 100% 90%, 0 10%, 0 0; } }
-@media (prefers-reduced-motion: reduce) { *, ::details-content { transition: none !important; animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::picker(select), ::details-content { transition: none !important; animation: none !important; } }
 .bub-row b { white-space: nowrap; }
 
 /* ---- Title you can rename in place ---- */

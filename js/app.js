@@ -80,7 +80,7 @@ const money = (c, whole) => C.money(c, { whole });
 const short = (c) => (Math.abs(c) >= 100000 ? `${c < 0 ? '-' : ''}$${(Math.abs(c) / 100000).toFixed(1)}k` : money(c, true));
 const monthLabel = (ym, opt = { month: 'long', year: 'numeric' }) => new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1, 15).toLocaleString('en-US', opt);
 const dayLabel = (d) => new Date(d + 'T12:00').toLocaleString('en-US', { month: 'short', day: 'numeric' });
-const shiftMonth = (ym, n) => { const d = new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1 + n, 15); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+const shiftMonth = C.addMonths;
 const route = () => location.hash.slice(1) || pages().find((p) => !p.off).id;
 const spec = (id) => C.specById(st, id);
 const colorOf = (id) => { const s = spec(id); return s ? specColor(s) : 'var(--muted)'; };
@@ -595,7 +595,7 @@ function highlights() {
   const done = ms.filter((r) => r.m < today().slice(0, 7)); if (done.length) ms = done; // a month still running is not a best, worst or typical one
   const best = by('savings'), worst = by('savings', -1), spendiest = by('spending');
   const dates = st.txns.map((t) => t.date).sort();
-  const days = Math.round((Date.parse(dates[dates.length - 1]) - Date.parse(dates[0])) / 864e5);
+  const days = C.daysBetween(dates[0], dates[dates.length - 1]);
   let run = 0, longest = 0; for (const r of ms) { run = r.savings > 0 ? run + 1 : 0; longest = Math.max(longest, run); }
   const expense = fl.list.filter((t) => t.spec && C.groupOf(st, t.spec)?.kind !== 'income');
   const per = {}, cnt = {};
@@ -636,7 +636,7 @@ function calendar() {
   const jan1 = new Date(ui.hy, 0, 1), off = jan1.getDay();
   let svg = '', total = 0, busiest = null;
   for (let d = new Date(jan1); d.getFullYear() === ui.hy; d.setDate(d.getDate() + 1)) {
-    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const iso = C.isoDay(d);
     const idx = Math.round((d - jan1) / 864e5) + off, x = left + Math.floor(idx / 7) * step, y = top + (idx % 7) * step, v = day[iso] || 0;
     total += v; if (v && (!busiest || v > day[busiest])) busiest = iso;
     if (d.getDate() === 1) svg += `<text x="${x}" y="${top - 6}">${d.toLocaleString('en-US', { month: 'short' })}</text>`;
@@ -656,10 +656,10 @@ function calendar() {
 const CADENCE = { week: 'Weekly', '2 weeks': 'Every 2 weeks', month: 'Monthly', year: 'Yearly' };
 function bills() {
   const all = repeats(), live = all.filter((r) => !r.stopped), ask = live.filter((r) => r.as === 'ask'), now = today();
-  const yearAgo = C.isoDay(new Date(Date.now() - 365 * 864e5)), gone = all.filter((r) => r.stopped && r.as !== 'pay' && r.last.date > yearAgo).reverse();
+  const yearAgo = C.addDays(now, -365), gone = all.filter((r) => r.stopped && r.as !== 'pay' && r.last.date > yearAgo).reverse();
   const quiet = Object.entries(st.bills || {}).filter(([, v]) => v === 'no').map(([d]) => d);
   const upcoming = (until) => C.upcoming(live, until);
-  const soon = upcoming(C.isoDay(new Date(Date.now() + 30 * 864e5))), sum = (pay) => soon.filter((x) => (x.r.as === 'pay') === pay).reduce((a, x) => a + x.r.amt, 0);
+  const soon = upcoming(C.addDays(now, 30)), sum = (pay) => soon.filter((x) => (x.r.as === 'pay') === pay).reduce((a, x) => a + x.r.amt, 0);
   const when = (r) => (r.stopped ? `Last paid ${dayLabel(r.last.date)}, ${r.last.date.slice(0, 4)}` : r.next < now ? `Expected ${dayLabel(r.next)}, not seen yet` : `Next ${dayLabel(r.next)}`);
   const btn = (r, as, l, cls = '') => `<button class="${cls}" data-act="billas" data-d="${esc(r.desc)}" data-as="${as}">${l}</button>`;
   const row = (r) => {
@@ -769,7 +769,7 @@ function creditBody(more) {
     ${ask.map((a) => `<p class="limit-ask"><label><span>${esc(a.name)} limit</span> $<input data-ch="acctlimit" data-id="${esc(a.id)}" inputmode="decimal" placeholder="e.g. 5,000"></label></p>`).join('')}`;
 }
 function acctRow(a) {
-  const p = C.valueAt(a.points, today()), open = ui.acct === a.id, basis = p && a.basis?.[p.date], gain = basis ? p.v - basis : 0, before = p && C.valueAt(a.points, C.isoDay(new Date(Date.parse(p.date) - 29 * 864e5))), d = before ? p.v - before.v : 0;
+  const p = C.valueAt(a.points, today()), open = ui.acct === a.id, basis = p && a.basis?.[p.date], gain = basis ? p.v - basis : 0, before = p && C.valueAt(a.points, C.addDays(p.date, -30)), d = before ? p.v - before.v : 0;
   return `<div class="bill ${open ? 'open' : ''}"><button class="bill-row" data-act="acct" data-id="${esc(a.id)}" aria-expanded="${open}"><span class="dot" style="background:${a.kind === 'invest' ? METRIC.invested : a.kind === 'cash' ? METRIC.savings : METRIC.spending}"></span>
       <span class="bill-name"><b>${esc(a.name)}</b><br><span class="muted small">${p ? `As of ${dayLabel(p.date)}` : 'No value yet'}${Math.abs(d) >= 100 ? ` · ${d > 0 ? 'up' : 'down'} ${money(Math.abs(d), true)} in a month` : ''}${basis ? ` · ${gain >= 0 ? 'up' : 'down'} ${money(Math.abs(gain), true)} on what you paid` : ''}</span></span><span class="num"><b>${p ? money(p.v) : '–'}</b></span><span class="chev" aria-hidden="true"></span></button>
     ${open ? `<div class="bill-more"><div class="toolbar"><input type="date" value="${today()}" max="${today()}" aria-label="Date"><input inputmode="decimal" placeholder="Value that day" aria-label="Value that day" style="width:130px"><button data-act="pointadd" data-id="${esc(a.id)}">Save value</button></div>
@@ -907,7 +907,7 @@ const WIDGETS = {
   goal: ['Savings goals', 'goals', () => (st.goals?.length ? st.goals.map((g) => { const r = C.goalStatus(st, g, today()); return `<div class="w-row"><div class="bub-row"><span>${esc(g.name)}</span>${state(r.state)}</div>${meter(r.frac, METRIC.savings)}<span class="muted small num">${money(r.now, true)} of ${money(g.target, true)}</span></div>`; }).join('') : none('No savings goals yet.', '<p><a href="#goals">Set one up</a></p>'))],
   topcats: ['Top categories', 'breakdown', () => { const s = C.summarize(st, fl.list.filter(C.inMonth(today().slice(0, 7)))), l = Object.entries(s.bySpec).filter(([id, v]) => v > 0 && !isIncome(id) && !spec(id).quiet).sort((a, b) => b[1] - a[1]); return l.length ? l.map(([id, v]) => `<div class="w-row"><div class="bub-row"><span>${esc(spec(id).name)}</span><span class="num">${money(v, true)}</span></div>${meter(v / l[0][1], colorOf(id))}</div>`).join('') : none('Nothing spent yet this month.'); }],
   paycheck: ['Where your paycheck went', '', paycheckBody],
-  payday: ['Payday countdown', 'bills', () => { const p = C.upcoming(repeats().filter((r) => r.as === 'pay'), C.addDays(today(), 40))[0]; if (!p) return none('No regular paycheck found.'); const gap = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5), n = Math.max(0, gap(today(), p.date)), last = p.r.last.date, due = C.upcoming(repeats(), p.date).filter((x) => x.r.as !== 'pay'), past = st.txns.filter((t) => t.type === 'n' && t.desc === p.r.desc && isIncome(t.spec)).slice(0, 10);
+  payday: ['Payday countdown', 'bills', () => { const p = C.upcoming(repeats().filter((r) => r.as === 'pay'), C.addDays(today(), 40))[0]; if (!p) return none('No regular paycheck found.'); const gap = C.daysBetween, n = Math.max(0, gap(today(), p.date)), last = p.r.last.date, due = C.upcoming(repeats(), p.date).filter((x) => x.r.as !== 'pay'), past = st.txns.filter((t) => t.type === 'n' && t.desc === p.r.desc && isIncome(t.spec)).slice(0, 10);
     return `<div class="bigline num">${n ? `${n} day${n > 1 ? 's' : ''}` : 'Any time now'}</div><p class="muted small">until about ${money(p.r.amt, true)} from ${esc(p.r.desc)}, ${dayLabel(p.date)}</p>${meter(gap(last, today()) / Math.max(1, gap(last, p.date)), METRIC.income)}
       <ul class="list-rank">${due.map(dueRow).join('') || '<li class="muted">No bills due before then.</li>'}</ul><h3 class="w-sub">Your last paychecks</h3><ul class="list-rank">${past.map((t) => pair(`<span class="muted">${dayLabel(t.date)}</span>`, money(t.amt))).join('')}</ul>`; }],
   nospend: ['No-spend days', '', () => { const n = C.noSpend(st, fl.list, repeats(), today()), ym = today().slice(0, 7); return n.days.length ? `<div class="bigline num">${n.free} <span class="muted small">of ${n.days.length} days this month</span></div><div class="w-dots" role="img" aria-label="${n.free} of ${n.days.length} days this month without a purchase">${n.all.map((d) => `<i class="${d.free ? 'free' : ''}${d.date < ym ? ' old' : ''}" data-bub="${bub(`<div class="bub-head">${dayLabel(d.date)}</div><p class="muted small">${d.free ? 'Nothing bought' : 'Bought something'}</p>`)}"></i>`).join('')}</div><p class="muted small w-foot">The last <span data-days></span> days, this month brightest. Best run this month: ${n.best} day${n.best === 1 ? '' : 's'}. Bills don’t count.</p>` : none('No transactions this month yet.'); }],
@@ -1040,13 +1040,13 @@ function filtered() {
 function txForm(t) {
   const type = t?.type || 'n', sp = t ? (t.spec ?? (type === 'back' ? 'none' : '')) : '';
   return `<div class="form" id="txform" data-id="${t?.id || ''}">
-    <input type="date" name="date" value="${t?.date || today()}" required>
-    <input name="desc" list="descs" placeholder="Description" value="${esc(t?.desc || '')}" data-ch="formdesc" autocomplete="off">
-    <select name="type" data-ch="formtype">${typeOptions(type)}</select>
-    <select name="spec">${specOptions(type, sp, st.ask[t?.desc] || [], t?.links ? 'Matched' : t?.credit ? 'Credit for later' : 'Unmatched')}</select>
-    <input name="amt" inputmode="decimal" placeholder="Amount" value="${t ? (Math.abs(t.amt) / 100).toFixed(2) : ''}">
+    <input type="date" name="date" aria-label="Date" value="${t?.date || today()}" required>
+    <input name="desc" aria-label="Description" list="descs" placeholder="Description" value="${esc(t?.desc || '')}" data-ch="formdesc" autocomplete="off">
+    <select name="type" aria-label="Type" data-ch="formtype">${typeOptions(type)}</select>
+    <select name="spec" aria-label="Category">${specOptions(type, sp, st.ask[t?.desc] || [], t?.links ? 'Matched' : t?.credit ? 'Credit for later' : 'Unmatched')}</select>
+    <input name="amt" aria-label="Amount" inputmode="decimal" placeholder="Amount" value="${t ? (t.amt / 100).toFixed(2) : ''}">
     <div style="display:flex;gap:8px"><button class="primary" data-act="txsave">Save</button><button data-act="txcancel">Cancel</button>${t ? '<button class="danger" data-act="txdel">Delete</button>' : ''}</div>
-    <div class="hint" id="formhint">${t?.type === 'inv' && t.amt < 0 ? '<span class="muted">This is money moved back from investments.</span>' : ''}${t?.type === 'back' ? `<button class="link" data-act="match" data-id="${t.id}">${t.links || t.credit || t.spec ? 'Change what this was for' : 'Match it to a purchase'}</button>${fl.credit[t.id] ? ` <span class="muted">${money(fl.credit[t.id])} is waiting as a credit.</span>` : ''}` : ''}${t && fl.paid[t.id] ? `<span class="muted">You paid ${money(t.amt)}. ${money(fl.paid[t.id])} came back, so your share is ${money(t.amt - fl.paid[t.id])}.</span>` : ''}</div></div>`;
+    <div class="hint" id="formhint">${t?.type === 'inv' && t.amt < 0 ? '<span class="muted">The minus means money moved back from investments.</span>' : ''}${t?.type === 'back' ? `<button class="link" data-act="match" data-id="${t.id}">${t.links || t.credit || t.spec ? 'Change what this was for' : 'Match it to a purchase'}</button>${fl.credit[t.id] ? ` <span class="muted">${money(fl.credit[t.id])} is waiting as a credit.</span>` : ''}` : ''}${t && fl.paid[t.id] ? `<span class="muted">You paid ${money(t.amt)}. ${money(fl.paid[t.id])} came back, so your share is ${money(t.amt - fl.paid[t.id])}.</span>` : ''}</div></div>`;
 }
 function txRows() {
   const groups = C.groupNights(filtered());
@@ -1072,10 +1072,10 @@ function transactions() {
   const periods = [...new Set(st.txns.map((t) => t.date.slice(0, 4)))].sort().reverse();
   const opts = (list, sel, all) => `<option value="">${all}</option>` + list.map(([v, l]) => `<option value="${v}"${v === sel ? ' selected' : ''}>${esc(l)}</option>`).join('');
   return `${descList()}${attentionCard()}
-    <div class="toolbar"><input type="search" placeholder="Search descriptions" value="${esc(ui.q)}" data-in="q">
-      <select data-ch="fGroup">${opts(st.groups.map((g) => [g.id, g.name]), ui.fGroup, 'All groups')}</select>
-      <select data-ch="fSpec">${opts([...st.specs.map((s) => [s.id, s.name]), ['inv', 'Invested'], ...(Object.keys(fl.credit).length || ui.fSpec === 'credit' ? [['credit', 'Credits for later']] : [])], ui.fSpec, 'All categories')}</select>
-      <select data-ch="fMonth">${opts(periods.flatMap((y) => [[y, y], ...C.months(st).filter((m) => m.startsWith(y)).reverse().map((m) => [m, '  ' + monthLabel(m)])]), ui.fMonth, 'All dates')}</select>
+    <div class="toolbar"><input type="search" placeholder="Search descriptions" aria-label="Search descriptions" value="${esc(ui.q)}" data-in="q">
+      <select data-ch="fGroup" aria-label="Group">${opts(st.groups.map((g) => [g.id, g.name]), ui.fGroup, 'All groups')}</select>
+      <select data-ch="fSpec" aria-label="Category">${opts([...st.specs.map((s) => [s.id, s.name]), ['inv', 'Invested'], ...(Object.keys(fl.credit).length || ui.fSpec === 'credit' ? [['credit', 'Credits for later']] : [])], ui.fSpec, 'All categories')}</select>
+      <select data-ch="fMonth" aria-label="Dates">${opts((ui.fMonth.length === 10 ? [[ui.fMonth, `${dayLabel(ui.fMonth)}, ${ui.fMonth.slice(0, 4)}`]] : []).concat(periods.flatMap((y) => [[y, y], ...C.months(st).filter((m) => m.startsWith(y)).reverse().map((m) => [m, '  ' + monthLabel(m)])])), ui.fMonth, 'All dates')}</select>
       ${ui.q || ui.fGroup || ui.fSpec || ui.fMonth ? '<button class="link" data-act="clearf">Clear filters</button>' : ''}</div>
     ${ui.adding ? `<div class="card" style="margin-bottom:16px"><h2>New transaction</h2>${txForm(null)}</div>` : ''}
     <div class="card" style="padding:8px 16px"><table><tbody id="txlist">${txRows()}</tbody></table></div>`;
@@ -1197,7 +1197,7 @@ const PLACES = {
   other: { name: 'Another place', mark: '+', steps: ['Find the page that lists your transactions and look for [Download] or [Export].', 'Choose [CSV]. Not PDF, Excel or QuickBooks.', 'Drop it here. The first time, you will be asked which column is which. After that Ledger remembers.'], gives: 'Transactions from any bank or card.' },
 };
 const place = (k) => PLACES[k] || { ...PLACES.other, name: k, mark: k.slice(0, 1).toUpperCase() };
-const ago = (d) => { const n = Math.round((Date.parse(today()) - Date.parse(d)) / 864e5); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : n < 45 ? `${n} days ago` : monthLabel(d.slice(0, 7)); };
+const ago = (d) => { const n = C.daysBetween(d, today()); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : n < 45 ? `${n} days ago` : monthLabel(d.slice(0, 7)); };
 const mark = (p) => (p.logo ? `<img class="mark" src="logos/${p.logo}.png" alt="">` : `<span class="mark" aria-hidden="true">${esc(p.mark)}</span>`);
 const typeBalance = ([id, name, kind], label = 'Balance today') => `<span class="quick">$<input inputmode="decimal" placeholder="0.00" aria-label="${esc(`${label}, ${name}`)}"><button data-act="balsave" data-id="${id}" data-name="${esc(name)}" data-kind="${kind}">Save</button></span>`;
 function guideCard(k) {
@@ -1246,10 +1246,10 @@ function draftRow(d, i) {
   const mean = d.desc && C.didYouMean(d.desc, C.knownDescs(st));
   return `<tr class="${d.include ? '' : 'off'}" data-i="${i}"><td><input type="checkbox" data-ch="dinc" ${d.include ? 'checked' : ''} aria-label="Include"></td>
     <td class="muted" style="white-space:nowrap">${d.shot ? `<input type="date" data-ch="ddate" value="${d.date}" max="${today()}" aria-label="Date">` : dayLabel(d.date)}</td><td><div class="raw" title="${esc(d.row.raw)}">${esc(d.row.raw)}</div></td>
-    <td><input class="desc ${d.include && !d.desc.trim() ? 'invalid' : ''}" list="descs" value="${esc(d.desc)}" data-in="ddesc" data-ch="ddesc" placeholder="${esc(d.note || 'Description')}" autocomplete="off">
+    <td><input class="desc ${d.include && !d.desc.trim() ? 'invalid' : ''}" list="descs" value="${esc(d.desc)}" data-in="ddesc" data-ch="ddesc" aria-label="Description" placeholder="${esc(d.note || 'Description')}" autocomplete="off">
       ${d.note ? `<span class="badge">${esc(d.note)}</span>` : ''}${mean ? ` <span class="small">Did you mean <button class="link" data-act="dmean" data-v="${esc(mean)}">${esc(mean)}</button>?</span>` : ''}</td>
-    <td><select data-ch="dtype">${typeOptions(d.type)}</select></td>
-    <td><select data-ch="dspec" class="${d.include && d.type !== 'inv' && !d.spec ? 'invalid' : ''}">${specOptions(d.type, d.spec, st.ask[d.desc] || [])}</select></td>
+    <td><select data-ch="dtype" aria-label="Type">${typeOptions(d.type)}</select></td>
+    <td><select data-ch="dspec" aria-label="Category" class="${d.include && d.type !== 'inv' && !d.spec ? 'invalid' : ''}">${specOptions(d.type, d.spec, st.ask[d.desc] || [])}</select></td>
     <td class="amt">${d.shot ? `<input class="num" inputmode="decimal" data-ch="damt" value="${(d.amt / 100).toFixed(2)}" aria-label="Amount" style="width:88px;text-align:right">` : d.type === 'inv' ? (d.amt < 0 ? '← ' : '→ ') + money(Math.abs(d.amt)) : money(d.amt)}</td></tr>`;
 }
 // A balance read from a screenshot, to check before it is saved, and the picture itself.
@@ -1268,7 +1268,7 @@ async function readFiles(files) {
     seen.add(key);
     const row = rows[i], c = C.classify(row, st), pic = row.acct === 'shot';
     if (c.skip) { skipped++; ui.skipKeys.push(key); return; }
-    const has = C.twin(st, c, pic, used); if (has) used.add(has.id);
+    const has = C.twin(st, { ...c, dir: row.dir }, pic, used); if (has) used.add(has.id);
     drafts.push({ ...c, desc: c.desc || (pic ? row.raw : ''), spec: c.type === 'back' && !c.spec && !st.ask[c.desc] ? 'none' : c.spec ?? '', key, row, shot: pic, include: !has, note: has ? `You have this one: ${has.desc}, ${dayLabel(has.date)}` : c.note || (pic && !row.dated ? 'Check the date' : '') });
   });
   for (const f of files) {
@@ -1302,7 +1302,7 @@ async function readFiles(files) {
   if (errors.length) alert(errors.join('\n'));
   if (news.length) { ui.flash = news.join('. ') + '.'; if (drafts.length) ui.drafts = drafts; commit(news.length > 1 ? `Updated ${news.length} accounts` : news[0]); }
   if (!drafts.length && !bank) { if (shot && skipped) ui.flash = 'Everything in that picture was already imported.'; return render(); }
-  if (!drafts.length) { ui.drafts = null; ui.flash = `${news.length ? ui.flash + ' ' : ''}No new transactions: all ${skipped} were already imported or were card payments.`; stampPlaces(); st.seen.push(...ui.skipKeys); ui.skipKeys = []; save(); return render(); }
+  if (!drafts.length) { ui.drafts = null; ui.flash = `${news.length ? ui.flash + ' ' : ''}No new transactions: all ${skipped} were already imported or were card payments.`; stampPlaces(); st.seen.push(...ui.skipKeys); ui.skipKeys = []; return commit(); }
   ui.drafts = drafts; render();
 }
 function dropShots() { if (ui.bals.length) return; ui.shots.forEach((x) => URL.revokeObjectURL(x.url)); ui.shots = []; }

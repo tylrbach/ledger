@@ -45,7 +45,7 @@ test('learn then classify uses the remembered label; Venmo never learned', () =>
   assert.equal(classify(k[1], st).desc, 'The Pub');
   learn(st, c[3], { desc: 'pizza', spec: slug('Dining'), type: 'back' });
   assert.equal(classify(c[3], st).desc, '');
-  assert.equal(merchantKey('Debit Card Purchase - TST* THE LIBRARY SP 123'), 'THE LIBRARY SP');
+  assert.equal(merchantKey('Debit Card Purchase - TST* THE ANCHOR SP 123'), 'THE ANCHOR SP');
 });
 
 test('summarize: repayments reduce spending, not income', () => {
@@ -63,7 +63,7 @@ test('summarize: repayments reduce spending, not income', () => {
 test('didYouMean and groupNights', () => {
   assert.equal(didYouMean('Crunchy roll', ['Crunchyroll', 'Chick-fil-A']), 'Crunchyroll');
   assert.equal(didYouMean('Crunchyroll', ['Crunchyroll']), null);
-  assert.equal(didYouMean('Bar', ['Bar W']), null);
+  assert.equal(didYouMean('Bar', ['Bar Q']), null);
   const g = groupNights([{ desc: 'Pub', spec: 'a', type: 'n', amt: 1, date: '2026-01-02' }, { desc: 'Pub', spec: 'a', type: 'n', amt: 2, date: '2026-01-01' }, { desc: 'Pub', spec: 'a', type: 'n', amt: 3, date: '2025-12-20' }]);
   assert.deepEqual(g.map((x) => x.amt), [3, 3]);
   assert.equal(toCents(' $ 1,165.00 '), 116500);
@@ -125,7 +125,7 @@ test('isoDay is the local day, even late in the evening', () => {
 test('bills: rhythm, price rise, stopped, came back, asked', () => {
   const st = defaultState(); let n = 0;
   const add = (desc, spec, amt, ...dates) => dates.forEach((date) => st.txns.push({ id: 'x' + n++, date, spec, desc, amt, type: 'n' }));
-  add('Stream', 's_subscriptions', 864, '2026-08-17', '2026-09-17', '2026-10-17'); add('Stream', 's_subscriptions', 1081, '2026-11-17');
+  add('Stream', 's_subscriptions', 800, '2026-08-17', '2026-09-17', '2026-10-17'); add('Stream', 's_subscriptions', 1000, '2026-11-17');
   add('Rent', 's_housing', 110000, '2026-08-31', '2026-09-30', '2026-10-31');
   add('Gym', 's_health', 1000, '2026-09-17', '2026-10-19', '2026-11-17'); add('Gym', 's_health', 4900, '2026-11-02');
   add('App', 's_subscriptions', 500, '2026-03-01', '2026-04-01', '2026-05-01', '2026-11-20');
@@ -133,7 +133,7 @@ test('bills: rhythm, price rise, stopped, came back, asked', () => {
   add('Job', 's_salary', 120000, '2026-11-06', '2026-11-20', '2026-12-04'); add('Coffee', 's_dining', 400, '2026-12-12');
   const r = Object.fromEntries(repeats(st, '2026-12-12').map((x) => [x.desc, x]));
   assert.deepEqual(Object.keys(r).sort(), ['App', 'Gym', 'Job', 'Rent', 'Stream']);
-  assert.deepEqual([r.Stream.as, r.Stream.was, r.Stream.next, r.Stream.flags], ['sub', 864, '2026-12-17', ['price']]);
+  assert.deepEqual([r.Stream.as, r.Stream.was, r.Stream.next, r.Stream.flags], ['sub', 800, '2026-12-17', ['price']]);
   assert.deepEqual([r.Rent.as, r.Rent.next, r.Rent.flags], ['bill', '2026-11-30', ['stopped']]);
   assert.deepEqual([r.Gym.as, r.Gym.amt, r.App.flags, r.Job.as, r.Job.next], ['ask', 1000, ['returned'], 'pay', '2026-12-18']);
   st.bills = { Gym: 'no' }; assert.ok(!repeats(st, '2026-12-12').some((x) => x.desc === 'Gym'));
@@ -268,5 +268,12 @@ test('a screenshot gives purchases with their dates, and the balance with pendin
 test('a purchase seen in a screenshot is matched to the same one from a file, once', () => {
   const st = defaultState(), used = new Set(), d = { amt: 500, date: '2026-05-03', type: 'n' }; st.txns.push({ id: 'a', amt: 500, date: '2026-05-01', type: 'n', acct: 'card' });
   assert.equal(twin(st, d, true).id, 'a'); assert.equal(twin(st, d, false), undefined); used.add('a'); assert.equal(twin(st, d, true, used), undefined);
+  delete st.txns[0].acct; assert.equal(twin(st, d, false).id, 'a'); // typed by hand, then imported from the bank
+  assert.equal(twin(st, { ...d, dir: 'in' }, false), undefined); st.txns[0].type = 'back'; assert.equal(twin(st, { ...d, dir: 'in' }, false).id, 'a'); st.txns[0].type = 'n'; // the payback for it is not a repeat
   st.txns[0].acct = 'shot'; assert.equal(twin(st, d, false).id, 'a'); assert.equal(twin(st, { ...d, date: '2026-05-09' }, true), undefined);
+});
+test('a file with ids or colors that could carry page code is refused', () => {
+  const ok = defaultState(); ok.txns.push({ id: 't1', amt: 500, date: '2026-05-01', type: 'n' }); assert.ok(isState(ok));
+  const bad = (f) => { const s = structuredClone(ok); f(s); return isState(s); };
+  assert.ok(!bad((s) => { s.txns[0].id = '"><img src=x onerror=alert(1)>'; })); assert.ok(!bad((s) => { s.specs[0].id = 'a b'; })); assert.ok(!bad((s) => { s.groups[0].color = 'red" x="'; }));
 });
