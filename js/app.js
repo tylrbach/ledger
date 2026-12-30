@@ -6,6 +6,7 @@ const app = document.getElementById('app');
 let st = null;
 let fl = { list: [], paid: {}, credit: {} }; // C.flow(st), refreshed on every render: what all totals are built from
 const ui = {
+  trip: '', tripNew: false, tripQ: '', ruleQ: '', ruleMax: 60, rulePast: null,
   shots: [], bals: [], reading: '', // pictures being imported
   period: 'month', ym: '', y: 0, cmp: 'prev', compare: false, cmpTo: '',
   q: '', fGroup: '', fSpec: '', fMonth: '', limit: 250, open: new Set(), editing: null, adding: false, hint: null,
@@ -56,6 +57,7 @@ const NAV = [
   ['breakdown', 'Breakdown', 'Look back', '<path d="M3 10h3c4 0 4-6 8-6h3M6 10h11M6 10c4 0 4 6 8 6h3"/>'],
   ['trends', 'Trends', 'Look back', '<path d="M3 14l4.5-5 3.5 3 6-7M13 5h4v4"/>'],
   ['highlights', 'Highlights', 'Look back', '<path d="M10 3l2.1 4.5 4.9.6-3.6 3.4.9 4.9L10 14l-4.3 2.4.9-4.9L3 8.1l4.9-.6z"/>'],
+  ['trips', 'Trips', 'Look back', '<rect x="3" y="6.5" width="14" height="10" rx="2"/><path d="M7.500 6.500V5a1.500 1.500 0 011.500-1.500h2A1.500 1.500 0 0112.500 5v1.500M3 11h14"/>'],
   ['bills', 'Bills & Subscriptions', 'Plan', '<rect x="3" y="4.5" width="14" height="12.5" rx="2.5"/><path d="M3 8.5h14M7 3v3M13 3v3M7.5 12.8l1.8 1.7 3.2-3.4"/>'],
   ['goals', 'Goals & Limits', 'Plan', '<circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="3.4"/><path d="M10 10h.01"/>'],
   ['networth', 'Net worth', 'Plan', '<path d="M3 16.500h14M5 16.500v-5M10 16.500v-8M15 16.500v-12"/>'],
@@ -63,6 +65,7 @@ const NAV = [
   ['transactions', 'Transactions', 'Manage', '<path d="M7.5 5H17M7.5 10H17M7.5 15H17M3.5 5h.01M3.5 10h.01M3.5 15h.01"/>'],
   ['import', 'Import', 'Manage', '<path d="M10 3v9M6.5 8.8L10 12.3l3.5-3.5M3.5 13v2A2 2 0 005.500 17h9a2 2 0 002-2v-2"/>'],
   ['categories', 'Categories', 'Manage', '<path d="M3.5 9.300V4.500a1 1 0 011-1h4.800l7.200 7.200-5.800 5.800zM7 7h.01"/>'],
+  ['rules', 'Rules', 'Manage', '<path d="M3.500 5.500h5M3.500 10h3M3.500 14.500h5M11 10h6M14.200 7.200L17 10l-2.800 2.800"/>'],
   ['settings', 'Settings', 'Manage', '<path d="M3 6h7M14 6h3M3 14h3M10 14h7"/><circle cx="12" cy="6" r="2"/><circle cx="8" cy="14" r="2"/>'],
 ].map(([id, name, group, icon]) => ({ id, name, group, icon: `<svg class="ico" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">${icon}</svg>` }));
 const MENU_GROUPS = [...new Set(NAV.map((p) => p.group))];
@@ -245,7 +248,7 @@ async function renderStatus() {
 
 // ---------- shell ----------
 const EYE = '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.500 10S5.300 5 10 5s7.500 5 7.500 5-2.800 5-7.500 5-7.500-5-7.500-5z"/><circle cx="10" cy="10" r="2.300"/><path class="slash" pathLength="1" d="M4 16L16 4"/></svg>';
-const PAGES = { home, overview, breakdown, trends, highlights, bills, goals, networth, forecast, transactions, import: importPage, categories, settings };
+const PAGES = { home, overview, breakdown, trends, highlights, trips, bills, goals, networth, forecast, transactions, import: importPage, categories, rules, settings };
 const PERIOD_PAGES = new Set(['overview', 'breakdown']);
 const box = (name, ch, on) => `<label class="cmpbox"><input type="checkbox" data-ch="${ch}" ${on ? 'checked' : ''}> ${name}</label>`;
 // Controls each page puts either side of the centered title: [left, right].
@@ -284,6 +287,7 @@ function render() {
       ${ui.compare && PERIOD_PAGES.has(r) ? compareRow() : ''}</div>
     <div class="page-body ${fresh ? 'enter' : ''} ${dir > 0 ? 'from-right' : dir < 0 ? 'from-left' : ''}">${body}</div></main></div><div id="bubble" role="tooltip" hidden></div>
     ${ui.toast ? `<div class="toast" role="status">${ui.toast.undo ? '<svg class="tick" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path pathLength="1" d="M4 10.500l4 4 8-9"/></svg>' : ''}<span>${esc(mask(ui.toast.text))}</span>${ui.toast.undo ? ' <button data-act="undo">Undo</button>' : ''}</div>` : ''}`;
+  if (fresh) scrollTo(0, 0); // a new page starts at its top, wherever the last one was
   renderStatus();
   fitHome();
   M.play(app, snap, money);
@@ -760,9 +764,9 @@ const kindIcon = (d) => `<svg viewBox="0 0 20 20" width="20" height="20" fill="n
 const KIND_ICON = { cash: kindIcon('<path d="M3 8l7-4 7 4zM5 8v6M10 8v6M15 8v6M3 16h14"/>'), invest: kindIcon('<path d="M3 14l4-4 3 3 7-7M13 6h4v4"/>'), card: kindIcon('<rect x="2.500" y="4.500" width="15" height="11" rx="2"/><path d="M2.500 8.500h15M5.500 12.500h3"/>') };
 // How far back the Net worth graph goes: id, button, spoken name, days, days between points. Card and checking files have a balance for every day.
 const SPANS = [['1m', '1M', '1 month', 30, 1], ['3m', '3M', '3 months', 91, 1], ['6m', '6M', '6 months', 182, 7], ['1y', '1Y', '1 year', 364, 7], ['all', 'All', 'All time']];
-const KINDS = { cash: 'Cash', invest: 'Investments', card: 'Owed' };
+const KINDS = { cash: 'Cash', invest: 'Investments', home: 'Home', card: 'Owed' }; // Home is its value minus the mortgage (kind loan)
 function networth() {
-  const all = st.accounts || [], now = today(), known = all.filter((a) => C.valueAt(a.points, now)), total = C.worthAt(all, now), put = C.putIn(st, now), of = (k) => all.filter((a) => a.kind === k);
+  const all = st.accounts || [], now = today(), known = all.filter((a) => C.valueAt(a.points, now)), total = C.worthAt(all, now), put = C.putIn(st, now), of = (k) => all.filter((a) => a.kind === k || (k === 'home' && a.kind === 'loan'));
   const has = (f) => known.some(f), used = st.places || {}, row = (k, icon, name, sub, act) => `<div class="fill-row">${used[k] ? mark(PLACES[k]) : `<span class="mark" aria-hidden="true">${KIND_ICON[icon]}</span>`}<span><b>${name}</b><br><span class="muted small">${sub}</span></span>${act}</div>`;
   const fill = [
     !has((a) => a.kind === 'cash') && row('cap', 'cash', 'Checking', 'What is in it today', typeBalance(['cap', 'Checking', 'cash'])),
@@ -770,26 +774,43 @@ function networth() {
     !has((a) => a.kind === 'card' && a.id !== 'onepay') && row('cap', 'card', 'Credit card', used.cap ? 'What you owe today. Type it once, then your card files keep it current' : 'What you owe today', typeBalance(['card', 'Credit card', 'card'])),
     used.one && !has((a) => a.id === 'onepay') && row('one', 'card', 'OnePay card', 'What you owe today, pending purchases included', typeBalance(['onepay', 'OnePay card', 'card'])),
   ].filter(Boolean);
-  const old = known.map((a) => ({ a, d: C.valueAt(a.points, now).date })).sort((x, z) => x.d.localeCompare(z.d))[0];
-  const sum = `<div class="card nw-sum hero">${Object.entries(KINDS).map(([k, l], i) => { const v = C.worthAt(of(k), now); return `${i ? `<span class="op" aria-label="${k === 'card' ? 'minus' : 'plus'}">${k === 'card' ? '−' : '+'}</span>` : ''}<div><span class="muted small">${l}</span>${v === null ? '<b class="unset">Not added</b>' : `<b class="num">${money(Math.abs(v), true)}</b>`}</div>`; }).join('')}<span class="op" aria-label="equals">=</span><div><span class="muted small">Net worth</span><b class="num">${signed(total)}</b></div></div>`;
+  const old = known.filter((a) => !['home', 'loan'].includes(a.kind)).map((a) => ({ a, d: C.valueAt(a.points, now).date })).sort((x, z) => x.d.localeCompare(z.d))[0];
+  const sum = `<div class="card nw-sum hero">${Object.entries(KINDS).filter(([k]) => k !== 'home' || of(k).length).map(([k, l], i) => { const v = C.worthAt(of(k), now); return `${i ? `<span class="op" aria-label="${k === 'card' ? 'minus' : 'plus'}">${k === 'card' ? '−' : '+'}</span>` : ''}<div><span class="muted small">${l}</span>${v === null ? '<b class="unset">Not added</b>' : `<b class="num">${k === 'home' ? signed(v) : money(Math.abs(v), true)}</b>`}</div>`; }).join('')}<span class="op" aria-label="equals">=</span><div><span class="muted small">Net worth</span><b class="num">${signed(total)}</b></div></div>`;
   const score = `<div class="card"><h2>Credit score</h2>${scoreBody()}<div class="toolbar score-form"><input id="sc-v" inputmode="numeric" placeholder="300 to 850" aria-label="Credit score" style="width:112px"><input id="sc-d" type="date" value="${now}" max="${now}" aria-label="Date of the score"><button data-act="scoreadd">Save score</button></div><p class="muted small">Your bank or card app usually shows it for free. It is kept next to your net worth, never added to it.</p></div>`;
   const form = `<details class="card mt"><summary><h2>Add something else</h2></summary><p class="muted small">A savings account, a retirement plan at work, another card, a loan.</p>
     <div class="toolbar"><input id="na-name" placeholder="Name, e.g. Savings" aria-label="Account name"><select id="na-kind" aria-label="Kind">${Object.entries({ cash: 'Cash', invest: 'Investments', card: 'Card or money you owe' }).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><input id="na-v" inputmode="decimal" placeholder="Value today" aria-label="Value today" style="width:130px"><button class="primary" data-act="acctadd">Add</button></div></details>`;
+  const homeForm = of('home').length ? '' : `<details class="card mt"><summary><h2>Add a home</h2></summary><p class="muted small">Counts what it is worth minus what you still owe. Update either one whenever you like.</p>
+    <div class="toolbar"><label>Worth today $<input id="hm-v" inputmode="decimal" style="width:120px"></label><label>Still owed on the mortgage $<input id="hm-o" inputmode="decimal" placeholder="0 if none" style="width:120px"></label></div>
+    <p class="muted small">If you bought it after your other balances start, add these so the graph stays whole.</p><div class="toolbar"><label>Bought on <input id="hm-d" type="date" max="${now}"></label><label>Price $<input id="hm-p" inputmode="decimal" style="width:120px"></label><label>Borrowed $<input id="hm-b" inputmode="decimal" style="width:120px"></label><button class="primary" data-act="homeadd">Add home</button></div></details>`;
   const first = [...all.flatMap((a) => [...Object.keys(a.points), ...Object.keys(a.moves || {})]), ...st.txns.filter((t) => t.type === 'inv').map((t) => t.date)].sort()[0]?.slice(0, 7), rows = [];
-  const neg = (v) => (v === null ? null : -v), point = (day, label, tick) => rows.push({ label, tick, cash: C.worthAt(of('cash'), day), invest: C.worthAt(of('invest'), day), put: C.putIn(st, day) || null, total: C.worthAt(all, day), owed: of('card').length ? neg(C.worthAt(of('card'), day)) : null });
+  const neg = (v) => (v === null ? null : -v), point = (day, label, tick) => rows.push({ label, tick, cash: C.worthAt(of('cash'), day), invest: C.worthAt(of('invest'), day), put: C.putIn(st, day) || null, total: C.worthAt(all, day), home: of('home').length ? C.worthAt(of('home'), day) : null, owed: of('card').length ? neg(C.worthAt(of('card'), day)) : null });
   const [, , , back, every] = SPANS.find(([k]) => k === ui.nw) || SPANS[4], draw = ui.nwDraw || ui.lastRoute !== 'networth'; ui.nwDraw = false;
   if (first && back) for (let n = back; n >= 0; n -= every) { const day = C.addDays(now, -n); point(day, `${dayLabel(day)}, ${day.slice(0, 4)}`, dayLabel(day)); }
   else if (first) for (let m = first; m <= now.slice(0, 7); m = shiftMonth(m, 1)) point(m === now.slice(0, 7) ? now : m + '-31', monthLabel(m), monthLabel(m, m.endsWith('-01') || m === first ? { month: 'short', year: '2-digit' } : { month: 'short' }));
-  const series = [{ k: 'total', label: 'Net worth', color: 'var(--ink)' }, { k: 'invest', label: 'Investments are worth', color: METRIC.invested }, { k: 'put', label: 'Put into investments', color: METRIC.invested, dash: true }, { k: 'cash', label: 'Cash', color: METRIC.savings, fill: true }, { k: 'owed', label: 'Owed', color: METRIC.spending }].filter((x) => rows.some((r) => r[x.k] !== null) && (x.k !== 'total' || known.length > 1));
-  const title = known.length ? `<h1><span data-count="${total}" data-ck="networth">${money(total, true)}</span> <span class="h1-sub">${fill.length ? 'counted so far' : 'is your net worth'}</span></h1><p class="lede">What you have, minus what you owe.${old.d < C.addDays(now, -14) ? ` ${esc(old.a.name)} was last updated ${dayLabel(old.d)}, so refresh it for a true total.` : ''}${of('card').length ? '' : ' What you owe on a card is not counted yet.'}</p>`
+  const series = [{ k: 'total', label: 'Net worth', color: 'var(--ink)' }, { k: 'invest', label: 'Investments are worth', color: METRIC.invested }, { k: 'put', label: 'Put into investments', color: METRIC.invested, dash: true }, { k: 'cash', label: 'Cash', color: METRIC.savings, fill: true }, { k: 'home', label: 'Home, minus the mortgage', color: METRIC.discretionary }, { k: 'owed', label: 'Owed', color: METRIC.spending }].filter((x) => rows.some((r) => r[x.k] !== null) && (x.k !== 'total' || known.length > 1));
+  const title = known.length ? `<h1><span data-count="${total}" data-ck="networth">${money(total, true)}</span> <span class="h1-sub">${fill.length ? 'counted so far' : 'is your net worth'}</span></h1><p class="lede">What you have, minus what you owe.${old && old.d < C.addDays(now, -14) ? ` ${esc(old.a.name)} was last updated ${dayLabel(old.d)}, so refresh it for a true total.` : ''}${of('card').length ? '' : ' What you owe on a card is not counted yet.'}</p>`
     : put > 0 ? `<h1><span data-count="${put}" data-ck="networth">${money(put, true)}</span> <span class="h1-sub">put into investments so far</span></h1><p class="lede">That much Ledger knows from your transactions. Fill in today’s balances below and this becomes your net worth.</p>` : '<h1>What you have, minus what you owe</h1><p class="lede">Fill in today’s balances to start. Ledger keeps every one, so the line grows over time.</p>';
   return `<div class="page-title">${title}</div>${known.length ? sum : ''}
     ${fill.length ? `<div class="card ${known.length ? 'mt' : ''}"><h2>${known.length ? 'Still missing from your total' : 'Fill in today’s balances'}</h2>${fill.join('')}</div>` : ''}
-    ${series.length ? `<div class="card ${known.length || fill.length ? 'mt' : ''}"><div class="card-head"><h2>Over time</h2><div class="seg">${SPANS.map(([k, l, name]) => `<button data-act="nwspan" data-k="${k}" aria-label="${name}" aria-pressed="${k === ui.nw}" class="${k === ui.nw ? 'on' : ''}">${l}</button>`).join('')}</div></div>${lines(rows, series, draw)}<p class="muted small">Each line starts where your real numbers start.${put ? ' The dashed line is money you moved in, not what it was worth. It is not part of your net worth, and transfers older than your broker’s list may be missing.' : ''}</p></div>` : ''}
-    <div class="grid g2 mt">${Object.entries(KINDS).filter(([k]) => of(k).length).map(([k, l]) => `<div class="card"><div class="card-head"><h2>${l}</h2><span class="muted num">${money(Math.abs(C.worthAt(of(k), now) || 0), true)}</span></div>${of(k).map(acctRow).join('')}${k === 'card' ? `<div class="credit"><h3>Credit used</h3>${creditBody()}</div>` : ''}</div>`).join('')}${score}</div>
-    ${form}`;
+    ${series.length ? `<div class="card ${known.length || fill.length ? 'mt' : ''}"><div class="card-head"><h2>Over time</h2><div class="seg">${SPANS.map(([k, l, name]) => `<button data-act="nwspan" data-k="${k}" aria-label="${name}" aria-pressed="${k === ui.nw}" class="${k === ui.nw ? 'on' : ''}">${l}</button>`).join('')}</div></div>${lines(rows, series, draw)}<p class="muted small">Each line starts where your real numbers start.${put ? ' The dashed line is money you moved in, not what it was worth. It is not part of your net worth, and transfers older than your broker’s list may be missing.' : ''}${of('home').length ? ' Your home moves only on days you update it.' : ''}</p></div>` : ''}
+    <div class="grid g2 mt">${Object.entries(KINDS).filter(([k]) => of(k).length).map(([k, l]) => `<div class="card"><div class="card-head"><h2>${l}</h2><span class="muted num">${k === 'home' ? `${signed(C.worthAt(of(k), now) || 0)} is yours` : money(Math.abs(C.worthAt(of(k), now) || 0), true)}</span></div>${of(k).map(acctRow).join('')}${k === 'card' ? `<div class="credit"><h3>Credit used</h3>${creditBody()}</div>` : ''}</div>`).join('')}${score}${rewardCard(Object.keys(KINDS).filter((k) => of(k).length).length % 2 === 1)}</div>
+    ${form}${homeForm}`;
 }
 // The latest score on the 300 to 850 scale, with its history as a small line.
+// Cash back and points: shown beside net worth, never inside it, until you redeem them.
+const rewardIn = (v, kind) => (kind === 'pts' ? (/^\s*[\d,]+\s*$/.test(v) ? Number(v.replace(/[^\d]/g, '')) : NaN) : cents(v));
+const rewardSays = (x, v) => (x.kind === 'cash' ? money(v) : `${ui.hide ? '•••' : v.toLocaleString('en-US')} points`);
+function rewardBody() {
+  const l = (st.rewards || []).map((x) => ({ x, p: C.rewardNow(x, today()) })).filter((r) => r.p), worth = l.filter((r) => r.p.worth !== null); if (!l.length) return none('Add your cash back or points on Net worth to see them here.');
+  return `${worth.length ? `<div class="bigline num">${money(worth.reduce((a, r) => a + r.p.worth, 0))}</div><p class="muted small">waiting to be redeemed, not counted in net worth</p>` : ''}<ul class="list-rank">${l.map(({ x, p }) => pair(`${esc(x.name)} <span class="muted small">as of ${dayLabel(p.date)}</span>`, rewardSays(x, p.v))).join('')}</ul>`;
+}
+function rewardCard(wide) {
+  const l = st.rewards || [], worth = l.map((x) => C.rewardNow(x, today())?.worth).filter((v) => v > 0);
+  return `<div class="card ${wide ? 'wide' : ''}"><div class="card-head"><h2>Cash back and points</h2>${worth.length ? `<span class="muted num">${money(worth.reduce((a, v) => a + v, 0))}</span>` : ''}</div><p class="muted small">Kept beside your net worth, not in it, until you redeem.</p>
+    ${l.map((x) => { const p = C.rewardNow(x, today()), id = esc(x.id); return `<div class="rew"><div class="bub-row"><span><b>${esc(x.name)}</b> <span class="muted small">as of ${dayLabel(p.date)}${x.kind === 'pts' && p.worth !== null ? `, worth ${money(p.worth)}` : ''}</span></span><b class="num">${rewardSays(x, p.v)}</b></div>
+      <div class="bill-do"><span class="quick">${x.kind === 'cash' ? '$' : ''}<input inputmode="decimal" placeholder="${x.kind === 'cash' ? '0.00' : 'Points'}" aria-label="${esc(x.name)} today"><button data-act="rewsave" data-id="${id}">Update</button></span>${x.kind === 'pts' ? `<label class="small">100 points = $<input data-ch="rewper" data-id="${id}" inputmode="decimal" value="${x.per ? (x.per / 100).toFixed(2) : ''}" placeholder="?" style="width:64px"></label>` : ''}${p.v ? `<button class="link" data-act="rewused" data-id="${id}">I redeemed it</button>` : ''}<button class="link danger" data-act="rewdel" data-id="${id}">Remove</button></div></div>`; }).join('')}
+    <div class="toolbar rew-new"><input id="rw-name" placeholder="Name, e.g. Travel card" aria-label="Name"><select id="rw-kind" aria-label="Kind"><option value="cash">Dollars</option><option value="pts">Points</option></select><input id="rw-v" inputmode="decimal" placeholder="How much now" aria-label="How much now" style="width:130px"><button data-act="rewadd">Add</button></div></div>`;
+}
 function scoreBody(more) {
   const days = Object.keys(st.score || {}).sort(), d = days[days.length - 1]; if (!d) return none('No score saved yet.');
   const n = st.score[d], was = days.length > 1 ? n - st.score[days[days.length - 2]] : 0, at = (v) => ((v - 300) / 550) * 100, stop = [...C.SCORES.map(([v]) => v), 850], band = C.scoreBand(n);
@@ -807,9 +828,11 @@ function creditBody(more) {
   return `${c ? `<div class="bigline num">${Math.round(c.frac * 100)}%</div><p class="muted small num">${money(c.used, true)} of ${money(c.limit, true)}. ${c.frac <= 0.3 ? 'Under 30% is the usual advice, and lower is better.' : `Paying ${money(c.used - c.limit * 0.3, true)} would bring it under 30%, the usual advice.`}</p>${meter(c.frac, c.frac > 0.3 ? 'var(--bad)' : METRIC.savings, 0.3, '30%')}` : ''}${more ? cards.filter((a) => a.limit && C.valueAt(a.points, today())).map((a) => { const v = Math.max(0, C.valueAt(a.points, today()).v); return `<div class="w-row"><div class="bub-row"><span>${esc(a.name)}</span><span class="num muted">${money(v, true)} of ${money(a.limit, true)}</span></div>${meter(v / a.limit, v > a.limit * 0.3 ? 'var(--bad)' : METRIC.spending, 0.3, '30%')}<span class="muted small num">${Math.round((v / a.limit) * 100)}% used, ${money(Math.max(0, a.limit - v), true)} available</span></div>`; }).join('') : ''}
     ${ask.map((a) => `<p class="limit-ask"><label><span>${esc(a.name)} limit</span> $<input data-ch="acctlimit" data-id="${esc(a.id)}" inputmode="decimal" placeholder="e.g. 5,000"></label></p>`).join('')}`;
 }
+const kindColor = (k) => ({ cash: METRIC.savings, invest: METRIC.invested, home: METRIC.discretionary })[k] || METRIC.spending;
+const owes = (a) => a.kind === 'card' || a.kind === 'loan';
 function acctRow(a) {
-  const p = C.valueAt(a.points, today()), open = ui.acct === a.id, basis = p && a.basis?.[p.date], gain = basis ? p.v - basis : 0, before = p && C.valueAt(a.points, C.addDays(p.date, -30)), d = before ? p.v - before.v : 0;
-  return `<div class="bill ${open ? 'open' : ''}"><button class="bill-row" data-act="acct" data-id="${esc(a.id)}" aria-expanded="${open}"><span class="dot" style="background:${a.kind === 'invest' ? METRIC.invested : a.kind === 'cash' ? METRIC.savings : METRIC.spending}"></span>
+  const p = C.valueAt(a.points, today()), open = ui.acct === a.id, basis = p && a.basis?.[p.date], gain = basis ? p.v - basis : 0, before = p && !['home', 'loan'].includes(a.kind) && C.valueAt(a.points, C.addDays(p.date, -30)), d = before ? p.v - before.v : 0;
+  return `<div class="bill ${open ? 'open' : ''}"><button class="bill-row" data-act="acct" data-id="${esc(a.id)}" aria-expanded="${open}"><span class="dot" style="background:${kindColor(a.kind)}"></span>
       <span class="bill-name"><b>${esc(a.name)}</b><br><span class="muted small">${p ? `As of ${dayLabel(p.date)}` : 'No value yet'}${Math.abs(d) >= 100 ? ` · ${d > 0 ? 'up' : 'down'} ${money(Math.abs(d), true)} in a month` : ''}${basis ? ` · ${gain >= 0 ? 'up' : 'down'} ${money(Math.abs(gain), true)} on what you paid` : ''}</span></span><span class="num"><b>${p ? money(p.v) : '–'}</b></span><span class="chev" aria-hidden="true"></span></button>
     ${open ? `<div class="bill-more"><div class="toolbar"><input type="date" value="${today()}" max="${today()}" aria-label="Date"><input inputmode="decimal" placeholder="Value that day" aria-label="Value that day" style="width:130px"><button data-act="pointadd" data-id="${esc(a.id)}">Save value</button></div>
       <ul class="list-rank small">${Object.keys(a.points).sort().reverse().slice(0, 6).map((k) => `<li><span>${dayLabel(k)}, ${k.slice(0, 4)}</span><span class="num">${money(a.points[k])} <button class="link" data-act="pointdel" data-id="${esc(a.id)}" data-k="${k}" aria-label="Remove the value for ${dayLabel(k)}">Remove</button></span></li>`).join('')}</ul>
@@ -853,7 +876,7 @@ function targetForm() {
       <button class="primary" data-act="tsave">Save</button><button data-act="tcancel">Cancel</button>${f.id ? '<button class="link danger" data-act="tdel">Remove</button>' : ''}</div>
     ${f.per === 'month' && f.rule !== 'fixed' ? '<p class="muted small">This one updates by itself every month.</p>' : ''}</div>`;
 }
-const TRACKS = () => [['manual', 'I’ll keep count myself'], ...(st.accounts || []).filter((a) => a.kind !== 'card').map((a) => [a.id, `${a.name} balance`]), ['cash', 'All my cash'], ['invest', 'All my investments'], ['all', 'My net worth']];
+const TRACKS = () => [['manual', 'I’ll keep count myself'], ...(st.accounts || []).filter((a) => !owes(a)).map((a) => [a.id, `${a.name} balance`]), ['cash', 'All my cash'], ['invest', 'All my investments'], ['all', 'My net worth']];
 function goalCard(g) {
   if (ui.gf?.id === g.id) return `<div class="wide">${goalForm()}</div>`;
   const r = C.goalStatus(st, g, today()), when = (d) => `${monthLabel(d.slice(0, 7), { month: 'short', year: 'numeric' })}`;
@@ -952,10 +975,10 @@ const WIDGETS = {
   savings: ['Savings', 'overview', () => { const m = today().slice(0, 7), a = C.summarize(st, fl.list.filter(C.inMonth(m))), b = C.summarize(st, fl.list.filter(C.inMonth(shiftMonth(m, -1)))), y = C.summarize(st, fl.list.filter(C.inYear(m.slice(0, 4)))), goal = (st.settings.goal || 0) * 100;
     return `<div class="bigline num">${signed(a.savings)}</div><p class="muted small">${a.savings < 0 ? 'You spent more than came in this month.' : 'kept so far this month'}</p>${goal ? meter(a.savings / goal, METRIC.savings) + `<p class="muted small">of your ${money(goal, true)} goal</p>` : ''}${draw('What you kept each month', barsIn(C.months(st).filter((x) => x <= m).slice(-12).map((x) => { const v = C.summarize(st, fl.list.filter(C.inMonth(x))).savings; return { v, label: monthLabel(x, { month: 'short' })[0], color: v < 0 ? 'var(--bad)' : METRIC.savings, bub: bub(`<div class="bub-head">${monthLabel(x)}</div><div class="bub-big">${signed(v)}</div><p class="muted small">${v < 0 ? 'more went out than came in' : 'kept'}</p>`) }; }), true))}<ul class="list-rank">${pair('Last month', signed(b.savings))}${pair(`${m.slice(0, 4)} so far`, signed(y.savings))}</ul>`; }],
   networth: ['Net worth', 'networth', () => { const v = C.worthAt(st.accounts || [], today()), put = C.putIn(st, today()); if (v === null) return `<div class="bigline num">${money(put, true)}</div><p class="muted small">put into investments so far</p><p class="muted small w-foot">Add today’s balances to see your net worth.</p>`;
-    const of = (k) => st.accounts.filter((a) => a.kind === k), days = Array.from({ length: 27 }, (_, i) => C.addDays(today(), (i - 26) * 7)), run = (l) => days.map((d) => (l.length ? C.worthAt(l, d) : null)), whole = run(st.accounts), color = { cash: METRIC.savings, invest: METRIC.invested, card: METRIC.spending };
+    const of = (k) => st.accounts.filter((a) => a.kind === k), days = Array.from({ length: 27 }, (_, i) => C.addDays(today(), (i - 26) * 7)), run = (l) => days.map((d) => (l.length ? C.worthAt(l, d) : null)), whole = run(st.accounts), color = Object.fromEntries(['cash', 'invest', 'home', 'loan', 'card'].map((k) => [k, kindColor(k)]));
     const lines = whole.filter((x) => x !== null).length > 7 ? [{ pts: whole, color: METRIC.savings, fill: true, dot: true, name: 'Net worth' }] : [{ pts: run(of('cash')), color: color.cash, fill: true, dot: true, name: 'Cash' }, { pts: run(of('card')), color: color.card, dot: true, name: 'Owed' }].filter((l) => l.pts.filter((x) => x !== null).length > 1); // too new for its own line: show what does have a history
-    return `<div class="bigline num">${money(v, true)}</div>${splitBar(st.accounts.filter((a) => a.kind !== 'card').map((a) => [a.name, Math.max(0, C.valueAt(a.points, today())?.v || 0), color[a.kind]]))}${lines.length ? `<p class="muted small">${lines.map((l) => `<span class="dot" style="background:${l.color}"></span>${l.name}`).join(' &nbsp; ')} &nbsp; last 6 months</p>${draw('The last six months', linesIn(lines, 27))}` : ''}
-      <ul class="list-rank">${st.accounts.map((a) => { const x = C.valueAt(a.points, today()); return x ? pair(`<span class="dot" style="background:${color[a.kind]}"></span>${esc(a.name)}`, (a.kind === 'card' && x.v > 0 ? '−' : '') + money(Math.abs(x.v), true)) : ''; }).join('')}</ul>`; }],
+    return `<div class="bigline num">${money(v, true)}</div>${splitBar(st.accounts.filter((a) => !owes(a)).map((a) => [a.name, Math.max(0, C.valueAt(a.points, today())?.v || 0), color[a.kind]]))}${lines.length ? `<p class="muted small">${lines.map((l) => `<span class="dot" style="background:${l.color}"></span>${l.name}`).join(' &nbsp; ')} &nbsp; last 6 months</p>${draw('The last six months', linesIn(lines, 27))}` : ''}
+      <ul class="list-rank">${st.accounts.map((a) => { const x = C.valueAt(a.points, today()); return x ? pair(`<span class="dot" style="background:${color[a.kind]}"></span>${esc(a.name)}`, (owes(a) && x.v > 0 ? '−' : '') + money(Math.abs(x.v), true)) : ''; }).join('')}</ul>`; }],
   score: ['Credit score', 'networth', () => scoreBody(true)],
   goal: ['Savings goals', 'goals', () => (st.goals?.length ? st.goals.map((g) => { const r = C.goalStatus(st, g, today()); return `<div class="w-row"><div class="bub-row"><span>${esc(g.name)}</span>${state(r.state)}</div>${meter(r.frac, METRIC.savings)}<span class="muted small num">${money(r.now, true)} of ${money(g.target, true)}</span></div>`; }).join('') : none('No savings goals yet.', '<p><a href="#goals">Set one up</a></p>'))],
   topcats: ['Top categories', 'breakdown', () => { const s = C.summarize(st, fl.list.filter(C.inMonth(today().slice(0, 7)))), l = Object.entries(s.bySpec).filter(([id, v]) => v > 0 && !isIncome(id) && !spec(id).quiet).sort((a, b) => b[1] - a[1]); return l.length ? l.map(([id, v]) => `<div class="w-row"><div class="bub-row"><span>${esc(spec(id).name)}</span><span class="num">${money(v, true)}</span></div>${meter(v / l[0][1], colorOf(id))}</div>`).join('') : none('Nothing spent yet this month.'); }],
@@ -966,6 +989,9 @@ const WIDGETS = {
   nospend: ['No-spend days', '', () => { const n = C.noSpend(st, fl.list, repeats(), today()), ym = today().slice(0, 7); return n.days.length ? `<div class="bigline num">${n.free} <span class="muted small">of ${n.days.length} days this month</span></div><div class="w-dots" role="img" aria-label="${n.free} of ${n.days.length} days this month without a purchase">${n.all.map((d) => `<i class="${d.free ? 'free' : ''}${d.date < ym ? ' old' : ''}" data-bub="${bub(`<div class="bub-head">${dayLabel(d.date)}</div><p class="muted small">${d.free ? 'Nothing bought' : 'Bought something'}</p>`)}"></i>`).join('')}</div><p class="muted small w-foot">The last <span data-days></span> days, this month brightest. Best run this month: ${n.best} day${n.best === 1 ? '' : 's'}. Bills don’t count.</p>` : none('No transactions this month yet.'); }],
   onthisday: ['On this day', '', () => { const l = C.onThisDay(st, fl.list, today()); return l.length ? l.map((x) => `<div class="w-row"><b>${dayLabel(x.date)}, ${x.date.slice(0, 4)}</b><ul class="list-rank">${x.items.map((t) => pair(esc(t.desc), money(t.amt))).join('')}${pair(`<span class="muted">All of ${monthLabel(x.date.slice(0, 7), { month: 'long' })} by then</span>`, money(C.summarize(st, fl.list.filter((t) => t.date.startsWith(x.date.slice(0, 7)) && t.date <= x.date)).spending, true))}</ul></div>`).join('') : none('Nothing around this date in earlier years.'); }],
   small: ['Small stuff', '', () => { const bills = new Set(repeats().filter((r) => r.as !== 'ask').map((r) => r.desc)), all = fl.list.filter((t) => isBuy(t) && t.amt < 2000 && !bills.has(t.desc)), ym = today().slice(0, 7), l = all.filter((t) => t.date.startsWith(ym)), by = {}; for (const t of l) (by[t.desc] ||= []).push(t.amt); const sum = (a) => a.reduce((x, y) => x + y, 0); return l.length ? `<div class="bigline num">${money(sum(l.map((t) => t.amt)), true)}</div><p class="muted small">in ${l.length} purchase${l.length > 1 ? 's' : ''} under $20 this month</p>${draw('Small purchases each month', barsIn(C.months(st).filter((m) => m <= ym).slice(-8).map((m) => { const x = all.filter((t) => t.date.startsWith(m)), v = sum(x.map((t) => t.amt)); return { v, label: monthLabel(m, { month: 'short' }), bub: bub(`<div class="bub-head">${monthLabel(m)}</div><div class="bub-big">${money(v, true)}</div><p class="muted small">in ${x.length} small purchase${x.length === 1 ? '' : 's'}</p>`) }; }), true))}<ul class="list-rank">${Object.entries(by).sort((a, b) => sum(b[1]) - sum(a[1])).slice(0, 14).map(([d, a]) => `<li><span>${esc(d)}${a.length > 1 ? ` <span class="muted small">×${a.length}</span>` : ''}</span><span class="num">${money(sum(a))}</span></li>`).join('')}</ul>` : none('No purchases under $20 this month.'); }],
+  rewards: ['Cash back and points', 'networth', rewardBody],
+  trip: ['Latest trip', 'trips', () => { const t = [...(st.trips || [])].filter((x) => x.from <= today()).sort((a, b) => b.from.localeCompare(a.from))[0]; if (!t) return none('Add a trip on the Trips page to see what it cost.'); const x = C.tripSum(st, fl.paid, repeats(), t), l = x.by.filter(([id]) => !spec(id)?.quiet);
+    return `<div class="bigline num">${money(x.total, true)}</div><p class="muted small">${esc(t.name)}, ${tripDates(t)}${x.mine.length ? `. ${money(x.perDay, true)} a day` : ''}</p>${l.map(([id, v]) => `<div class="w-row"><div class="bub-row"><span>${esc(spec(id)?.name)}</span><span class="num">${money(v, true)}</span></div>${meter(v / l[0][1], colorOf(id))}</div>`).join('')}${x.more.length ? `<p class="muted small w-foot">${x.more.length} more from those days not added yet</p>` : ''}`; }],
   owed: ['Who owes me', 'transactions', () => { const l = C.owedToYou(st, fl.paid); return l.length ? `<div class="bigline num">${money(l.reduce((a, x) => a + x.left, 0), true)}</div><p class="muted small">still to come back to you</p><ul class="list-rank">${l.map(owedRow).join('')}</ul>` : none('Nobody owes you. Open a purchase in Transactions and tick “Someone owes me for this”.'); }],
   lowest: ['Lowest day ahead', 'forecast', lowestBody],
   why: ['What changed', 'overview', () => { const x = whyFor(true, today().slice(0, 7)); return !x ? none('This needs three full months to compare with.') : `<div class="bigline num">${money(Math.abs(x.d), true)}</div><p class="muted small">${x.d > 0 ? 'more' : 'less'} than usual this month. Usual is the average of ${x.usual}.</p>${whyRows(x)}`; }],
@@ -1135,11 +1161,11 @@ function txForm(t) {
     <select name="spec" aria-label="Category">${specOptions(type, sp, st.ask[t?.desc] || [], t?.links ? 'Matched' : t?.credit ? 'Credit for later' : 'Unmatched')}</select>
     <input name="amt" aria-label="Amount" inputmode="decimal" placeholder="Amount" value="${t ? (t.amt / 100).toFixed(2) : ''}">
     <div style="display:flex;gap:8px"><button class="primary" data-act="txsave">Save</button><button data-act="txcancel">Cancel</button>${t ? '<button class="danger" data-act="txdel">Delete</button>' : ''}</div>
-    <div class="hint owe" ${type === 'n' ? '' : 'hidden'}><label><input type="checkbox" name="owed" ${due > 0 ? 'checked' : ''}> Someone owes me for this</label><span class="owe-more"><input name="who" value="${esc(t?.owe?.who || '')}" placeholder="Who?" maxlength="30" aria-label="Who owes you" autocomplete="off"> <span class="quick">$<input name="owe" inputmode="decimal" value="${due > 0 ? (due / 100).toFixed(2) : ''}" placeholder="All of it" aria-label="How much they owe"></span> <span class="muted">Clears by itself when you match their repayment.</span></span></div>
+    <div class="hint owe" ${type === 'n' ? '' : 'hidden'}><label><input type="checkbox" name="owed" ${due > 0 ? 'checked' : ''}> Someone owes me for this</label><span class="owe-more"><input name="who" value="${esc(t?.owe?.who || '')}" placeholder="Who?" maxlength="30" aria-label="Who owes you" autocomplete="off"> <span class="quick">$<input name="owe" inputmode="decimal" value="${due > 0 ? (due / 100).toFixed(2) : ''}" placeholder="All of it" aria-label="How much they owe"></span> <span class="muted">Clears by itself when you match their repayment.</span></span>${st.trips?.length ? `<label class="on-trip">Trip <select name="trip"><option value="">None</option>${st.trips.map((x) => `<option value="${esc(x.id)}"${x.id === t?.trip ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}</div>
     <div class="hint" id="formhint">${t?.type === 'inv' && t.amt < 0 ? '<span class="muted">The minus means money moved back from investments.</span>' : ''}${t?.type === 'back' ? `<button class="link" data-act="match" data-id="${t.id}">${t.links || t.credit || t.spec ? 'Change what this was for' : 'Match it to a purchase'}</button>${fl.credit[t.id] ? ` <span class="muted">${money(fl.credit[t.id])} is waiting as a credit.</span>` : ''}` : ''}${t && fl.paid[t.id] ? `<span class="muted">You paid ${money(t.amt)}. ${money(fl.paid[t.id])} came back, so your share is ${money(t.amt - fl.paid[t.id])}.</span>` : ''}</div></div>`;
 }
 function txRows() {
-  const groups = C.groupNights(filtered()), owing = owedBy(), owes = (t) => (owing[t.id] ? ` <span class="badge owes">${esc(owing[t.id].who)} owes ${money(owing[t.id].left)}</span>` : '');
+  const groups = C.groupNights(filtered()), owing = owedBy(), owes = (t) => (owing[t.id] ? ` <span class="badge owes">${esc(owing[t.id].who)} owes ${money(owing[t.id].left)}</span>` : '') + (tripOf(t) ? ` <span class="badge owes">${esc(tripOf(t).name)}</span>` : '');
   let h = '', month = '';
   for (const g of groups.slice(0, ui.limit)) {
     const t = g.items[0], m = t.date.slice(0, 7);
@@ -1194,6 +1220,7 @@ function saveForm() {
   const t = { ...st.txns[i], id: id || C.newId('t'), date, desc, type, spec: type === 'inv' || sp === 'none' ? null : sp, amt: type === 'inv' ? amt : Math.abs(amt) };
   if (type !== 'back') { delete t.links; delete t.credit; delete t.on; } else if (t.spec) delete t.credit;
   if (owes) t.owe = { who: said('who') || 'Someone', amt: owe + (fl.paid[id] || 0) }; else delete t.owe;
+  const trip = type === 'n' && f.querySelector('[name=trip]')?.value; if (trip) t.trip = trip; else delete t.trip;
   if (i >= 0) st.txns[i] = t; else st.txns.push(t);
   ui.editing = ui.attEdit = null; ui.adding = false; ui.hint = null;
   commit();
@@ -1375,7 +1402,7 @@ function draftRow(d, i) {
 // A balance read from a screenshot, to check before it is saved, and the picture itself.
 function shotCards() {
   const l = st.accounts || [];
-  return `${ui.reading ? `<p class="card shot-wait" role="status"><span class="spin" aria-hidden="true"></span>Reading ${esc(ui.reading)}. It stays on this computer.</p>` : ''}${ui.bals.map((b, i) => `<div class="card shot-bal" data-i="${i}"><h2>Found a balance</h2><p class="muted">“${esc(b.label)}” was ${money(b.v)} on ${dayLabel(b.date)}${b.pending ? `, plus ${money(b.pending)} still pending` : ''}. Check it, then choose where it belongs.</p>
+  return `${ui.reading ? `<p class="card shot-wait" role="status"><span class="spin" aria-hidden="true"></span>Reading ${esc(ui.reading)}. It stays on this computer.</p>` : ''}${ui.bals.map((b, i) => b.reward ? `<div class="card shot-bal" data-i="${i}"><h2>Found ${b.kind === 'pts' ? 'points' : 'cash back'}</h2><p class="muted">“${esc(b.label)}” says ${rewardSays(b, b.v)}. Check it, then choose where it belongs.</p><div class="toolbar"><input inputmode="decimal" value="${b.kind === 'pts' ? b.v : (b.v / 100).toFixed(2)}" aria-label="Amount" style="width:120px"><select aria-label="Where it belongs"><option value="">Where does it go?</option>${(st.rewards || []).filter((w) => w.kind === b.kind).map((w) => `<option value="${esc(w.id)}"${w.id === b.acct ? ' selected' : ''}>${esc(w.name)}</option>`).join('')}<option value="new">Add as new</option></select><button class="primary" data-act="shotrew">Save</button><button data-act="shotskip">Skip</button></div></div>` : `<div class="card shot-bal" data-i="${i}"><h2>Found a balance</h2><p class="muted">“${esc(b.label)}” was ${money(b.v)} on ${dayLabel(b.date)}${b.pending ? `, plus ${money(b.pending)} still pending` : ''}. Check it, then choose where it belongs.</p>
     ${l.length ? `<div class="toolbar"><label>$ <input inputmode="decimal" value="${((b.v + b.pending) / 100).toFixed(2)}" aria-label="Balance" style="width:120px"></label><select aria-label="Account"><option value="">Which account?</option>${l.map((a) => `<option value="${esc(a.id)}"${a.id === b.acct ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select><button class="primary" data-act="shotbal">Save balance</button><button data-act="shotskip">Skip</button></div>` : '<p>Add the account on <a href="#networth">Net worth</a> first.</p>'}</div>`).join('')}
     ${ui.shots.map((x) => `<details class="card shot-pic"><summary>See ${esc(x.name)}</summary><img src="${x.url}" alt="The screenshot you added"></details>`).join('')}`;
 }
@@ -1401,9 +1428,10 @@ async function readFiles(files) {
       const when = new Date(f.lastModified); let text, x; ui.reading = f.name; ui.flash = ''; render();
       try { text = await (await import('./shot.js')).readImage(f); x = C.readShot(text, when); } catch { errors.push(`${f.name}: this picture could not be read. Try a PNG or JPG screenshot.`); } ui.reading = '';
       if (!x) continue;
-      if (!x.rows.length && !x.balance) { errors.push(`${f.name}: no purchase or balance found. A close-up of just the list works best.`); continue; }
+      if (!x.rows.length && !x.balance && !x.reward) { errors.push(`${f.name}: no purchase or balance found. A close-up of just the list works best.`); continue; }
       const named = (a) => a.name.split(' ')[0].length > 3 && text.toLowerCase().includes(a.name.split(' ')[0].toLowerCase());
       if (x.balance) ui.bals.push({ ...x.balance, date: C.isoDay(when), acct: (st.accounts || []).find((a) => a.kind === x.kind && named(a))?.id });
+      if (x.reward) ui.bals.push({ ...x.reward, reward: true, date: C.isoDay(when), acct: (st.rewards || []).find((w) => w.kind === x.reward.kind && named(w))?.id });
       ui.shots.push({ name: f.name, url: URL.createObjectURL(f) }); shot = true; take(x.rows); continue;
     }
     let file; const text = await f.text(); try { file = C.readCsv(text, f.name, st.formats || {}); } catch (e) { errors.push(`${f.name}: ${e.message}`); continue; }
@@ -1473,6 +1501,51 @@ function saveImport() {
 const GRIP = `<svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><g fill="currentColor"><circle cx="2" cy="3" r="1.4"/><circle cx="8" cy="3" r="1.4"/><circle cx="2" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="2" cy="13" r="1.4"/><circle cx="8" cy="13" r="1.4"/></g></svg>`;
 const grip = (name) => `<button class="grip" data-grip aria-label="Drag to reorder ${esc(name)}" title="Drag to reorder">${GRIP}</button>`;
 
+// ---------- trips ----------
+const tripDates = (t) => `${dayLabel(t.from)} to ${dayLabel(t.to)}, ${t.to.slice(0, 4)}`;
+const tripOf = (t) => (st.trips || []).find((x) => x.id === t.trip);
+const buyRow = (t, act, label) => `<li><span class="grow"><span class="muted">${dayLabel(t.date)}</span> ${esc(t.desc)} <span class="muted small">${esc(spec(t.spec)?.name)}</span></span><span class="num">${money(t.amt - (fl.paid[t.id] || 0))}</span><button class="link" data-act="${act}" data-id="${t.id}" aria-label="${label} ${esc(t.desc)}">${label}</button></li>`;
+const tripShown = () => (st.trips || []).find((t) => t.id === ui.trip) || [...st.trips].sort((a, b) => b.from.localeCompare(a.from))[0];
+function tripFound(trip) {
+  const q = ui.tripQ.trim().toLowerCase(); if (!q) return '<p class="muted small">Flights, tickets and rooms are often paid weeks before.</p>';
+  const l = st.txns.filter((t) => t.type === 'n' && t.spec && !isIncome(t.spec) && t.trip !== trip.id && `${t.desc} ${spec(t.spec)?.name} ${(t.amt / 100).toFixed(2)}`.toLowerCase().includes(q)).sort((a, b) => Math.abs(C.daysBetween(a.date, trip.from)) - Math.abs(C.daysBetween(b.date, trip.from))).slice(0, 8);
+  return l.length ? `<ul class="list-rank trip-list">${l.map((t) => buyRow(t, 'tripadd', tripOf(t) ? 'Move here' : 'Add')).join('')}</ul>` : '<p class="muted small">No purchases match that.</p>';
+}
+function trips() {
+  const all = [...(st.trips || [])].sort((a, b) => b.from.localeCompare(a.from)), on = all.find((t) => t.id === ui.trip) || all[0], adding = ui.tripNew || !all.length;
+  const form = `<div class="card trip-new"><h2>New trip</h2><div class="toolbar"><input id="tr-name" placeholder="Where to? e.g. Lake weekend" maxlength="40" aria-label="Trip name" style="width:260px"><label>From <input id="tr-from" type="date"></label><label>to <input id="tr-to" type="date"></label><button class="primary" data-act="tripsave">Save trip</button>${all.length ? '<button data-act="tripnew">Cancel</button>' : ''}</div><p class="muted small">After you save, Ledger lists what you bought on those days, and you add what belongs.</p></div>`;
+  const head = `<p class="lede">What each trip really cost you, bookings included and paybacks taken off.${all.length && !adding ? ' <button data-act="tripnew">+ New trip</button>' : ''}</p>${adding ? form : ''}`;
+  if (!on) return head;
+  const sum = (t) => C.tripSum(st, fl.paid, repeats(), t), x = sum(on);
+  return `${head}<div class="grid g3 trip-cards">${all.map((t) => { const y = t === on ? x : sum(t); return `<button class="card trip-card ${t === on ? 'hero' : ''}" data-act="trip" data-id="${esc(t.id)}" aria-pressed="${t === on}"><b>${esc(t.name)}</b><span class="muted small">${tripDates(t)}</span><span class="trip-sum num">${money(y.total, true)}</span><span class="muted small">${y.mine.length ? `${money(y.perDay, true)} a day for ${y.days} day${y.days > 1 ? 's' : ''}` : 'Nothing added yet'}</span></button>`; }).join('')}</div>
+    <div class="grid g2 mt"><div class="card"><div class="card-head"><h2>Where it went</h2></div>
+        ${x.by.map(([id, v]) => `<div class="trip-cat"><div class="bub-row"><span>${esc(spec(id)?.name)}</span><span class="num">${money(v, true)}</span></div>${meter(v / x.by[0][1], colorOf(id))}</div>`).join('')}
+        ${x.mine.length ? `<h3 class="w-sub">${x.mine.length} purchase${x.mine.length > 1 ? 's' : ''}</h3><ul class="list-rank trip-list">${x.mine.map((t) => buyRow(t, 'tripdrop', 'Remove')).join('')}</ul>` : '<p class="muted">Add its purchases from the list beside this.</p>'}
+        <details class="trip-edit"><summary class="small">Change name or dates</summary><div class="toolbar"><input data-ch="tripname" data-id="${esc(on.id)}" value="${esc(on.name)}" maxlength="40" aria-label="Trip name"><input type="date" data-ch="tripday" data-k="from" data-id="${esc(on.id)}" value="${on.from}" aria-label="First day"><input type="date" data-ch="tripday" data-k="to" data-id="${esc(on.id)}" value="${on.to}" aria-label="Last day"><button class="link danger" data-act="tripdel" data-id="${esc(on.id)}">Remove trip</button></div></details></div>
+      <div class="card"><div class="card-head"><h2>Bought on those days</h2>${x.more.length > 1 ? `<button data-act="tripall">Add all ${x.more.length}</button>` : ''}</div>${x.more.length ? `<ul class="list-rank trip-list">${x.more.map((t) => buyRow(t, 'tripadd', 'Add')).join('')}</ul>` : `<p class="muted">${on.from > today() ? 'The trip has not started yet.' : 'Nothing else from those days. Regular bills are left out.'}</p>`}
+        <h3 class="w-sub">Booked earlier?</h3><input type="search" data-in="tripq" value="${esc(ui.tripQ)}" placeholder="Search every purchase" aria-label="Search purchases to add"><div id="trip-found">${tripFound(on)}</div></div></div>`;
+}
+
+// ---------- rules ----------
+function ruleRows() {
+  const q = ui.ruleQ.trim().toLowerCase(), n = {}; for (const t of st.txns) n[t.desc] = (n[t.desc] || 0) + 1;
+  const l = Object.entries(st.rules).filter(([k, x]) => !q || `${k} ${x.desc} ${spec(x.spec)?.name || ''}`.toLowerCase().includes(q)).sort((a, b) => a[1].desc.localeCompare(b[1].desc)); if (!l.length) return `<p class="muted">${q ? 'No rule matches that.' : 'Nothing yet. Each import you save teaches Ledger a few.'}</p>`;
+  return `${l.slice(0, ui.ruleMax).map(([k, x]) => { const past = ui.rulePast?.k === k ? rulePast() : []; return `<div class="rule-row" data-k="${esc(k)}"><span class="raw" title="${esc(k)}">${esc(k)}</span><input data-ch="rname" value="${esc(x.desc)}" aria-label="Name for ${esc(k)}"><select data-ch="rspec" aria-label="Category for ${esc(k)}">${specOptions(x.type, x.spec || (x.type === 'back' ? 'none' : ''))}</select><span class="muted small num">${n[x.desc] || 0} so far</span><button class="link danger" data-act="ruledel" aria-label="Forget ${esc(k)}">Forget</button>
+      ${past.length ? `<p class="small rule-past">Saved for next time. ${past.length} past ${past.length > 1 ? 'ones are' : 'one is'} still in ${esc(spec(ui.rulePast.from)?.name)}. <button class="link" data-act="rulepast">Move ${past.length > 1 ? 'them' : 'it'} too</button></p>` : ''}</div>`; }).join('')}${l.length > ui.ruleMax ? `<button class="link" data-act="rulemore">Show more (${l.length - ui.ruleMax} left)</button>` : ''}`;
+}
+const rulePast = () => { const { k, from } = ui.rulePast, x = st.rules[k]; return x && spec(from) && x.spec !== from ? st.txns.filter((t) => t.desc === x.desc && t.spec === from && t.type === x.type) : []; };
+function rules() {
+  const own = (st.bankRules || []).map((b, i) => `<div class="rule-row own" data-i="${i}"><input data-ch="ownrule" data-k="match" value="${esc(b.match)}" aria-label="Bank text contains"><input data-ch="ownrule" data-k="desc" value="${esc(b.desc)}" list="descs" aria-label="Name it"><select data-ch="ownrule" data-k="spec" aria-label="Category">${specOptions('n', b.spec || '').replace('Choose…', 'Ask me')}</select><input data-ch="ownrule" data-k="note" value="${esc(b.note || '')}" placeholder="Note to yourself" aria-label="Note"><button class="link danger" data-act="owndel">Remove</button></div>`).join('');
+  const askRows = Object.entries(st.ask).map(([d, ids]) => `<li><span><b>${esc(d)}</b> → ${ids.filter(spec).map((id) => esc(spec(id).name)).join(', ')}</span><button class="link danger" data-act="askdel" data-d="${esc(d)}">Remove</button></li>`).join('');
+  return `${descList()}<p class="lede">How Ledger names and sorts what you import. Changes count from your next import on.</p>
+    <div class="card"><h2>Your own rules</h2><p class="muted small">These win over everything below. Any row whose bank text contains your words gets this name.</p>${own}
+      <div class="rule-row own rule-new"><input id="or-match" placeholder="Bank text contains…" aria-label="Bank text contains"><input id="or-desc" list="descs" placeholder="Name it" aria-label="Name it"><select id="or-spec" aria-label="Category">${specOptions('n', '').replace('Choose…', 'Ask me')}</select><input id="or-note" placeholder="Note (optional)" aria-label="Note"><button data-act="ownadd">Add</button></div></div>
+    <div class="card mt"><h2>Always ask</h2><p class="muted small">These names never get a category picked for you. You choose each time, with these offered first.</p>
+      <ul class="list-rank">${askRows || '<li class="muted">None yet.</li>'}</ul>
+      <details><summary class="small">Add one</summary><div class="toolbar"><input id="askd" list="descs" placeholder="Name, e.g. Uber" aria-label="Name"><select id="asks" multiple size="5" aria-label="Categories to offer">${specOptions('n', '').replace('<option value="">Choose…</option>', '')}</select><button data-act="askadd">Add</button></div><p class="muted small">Hold ⌘ to pick several.</p></details></div>
+    <div class="card mt"><div class="card-head"><h2>Learned from you</h2><span class="muted small">${Object.keys(st.rules).length} so far</span></div><input type="search" class="rule-q" data-in="ruleq" value="${esc(ui.ruleQ)}" placeholder="Search by bank text, name or category" aria-label="Search rules"><div id="rules">${ruleRows()}</div></div>`;
+}
+
 // ---------- categories ----------
 function categories() {
   const count = {}; for (const t of st.txns) count[t.spec] = (count[t.spec] || 0) + 1;
@@ -1495,7 +1568,6 @@ function categories() {
           <button class="danger" data-act="sdelgo" data-s="${s.id}">Delete ${esc(s.name)}</button><button data-act="sdelno">Cancel</button></div>` : ''}`).join('')}
       <div class="cat-row"><span></span><span></span><input type="text" placeholder="New category…" id="new-${g.id}"><span></span><span></span><span></span><span></span><button data-act="sadd" data-g="${g.id}">Add</button></div></div>`;
   };
-  const askRows = Object.entries(st.ask).map(([d, ids]) => `<li><span><b>${esc(d)}</b> → ${ids.filter(spec).map((id) => esc(spec(id).name)).join(', ')}</span><button class="link danger" data-act="askdel" data-d="${esc(d)}">Remove</button></li>`).join('');
   return `${descList()}
     <p class="muted small">Renaming updates every past transaction. Archived categories keep their history but leave the pick lists. Quiet ones count in every total but are never called out in recaps and highlights.</p>
     ${st.groups.map(groupHtml).join('')}
@@ -1506,11 +1578,7 @@ function categories() {
         <div id="retag">${retagHtml()}</div></div>
       <div class="card"><h2>Merge descriptions</h2><p class="muted small">Turns every “from” into “to”, in history and in what the import remembers.</p>
         <div class="toolbar"><input id="mfrom" list="descs" placeholder="From, e.g. Crunchy Roll"><input id="mto" list="descs" placeholder="To, e.g. Crunchyroll"><button data-act="merge">Merge</button></div></div>
-    </div>
-    <div class="card mt"><h2>Always ask</h2><p class="muted small">These descriptions never get a category picked for you. You choose each time, with these offered first.</p>
-      <ul class="list-rank">${askRows || '<li class="muted">None yet.</li>'}</ul>
-      <div class="toolbar mt"><input id="askd" list="descs" placeholder="Description, e.g. Uber"><select id="asks" multiple size="5">${specOptions('n', '').replace('<option value="">Choose…</option>', '')}</select><button data-act="askadd">Add</button></div>
-      <p class="muted small">Hold ⌘ to pick several.</p></div>`;
+    </div>`;
 }
 function retagMatches() { const q = ui.rq.trim().toLowerCase(); return q || ui.rfrom ? st.txns.filter((t) => t.type !== 'inv' && !t.links && (!q || t.desc.toLowerCase().includes(q)) && (!ui.rfrom || t.spec === ui.rfrom)) : []; }
 function retagHtml() {
@@ -1600,6 +1668,19 @@ const acts = {
     const name = $('#na-name').value.trim(), v = cents($('#na-v').value); $('#na-name').classList.toggle('invalid', !name); $('#na-v').classList.toggle('invalid', !Number.isFinite(v)); if (!name || !Number.isFinite(v)) return;
     C.account(st, C.newId('a'), name, $('#na-kind').value).points[today()] = v; commit(`Added ${name}`);
   },
+  homeadd: () => {
+    const get = (id, need) => { const el = $(id), raw = el.value.trim(), v = raw ? cents(raw) : need ? NaN : null, bad = v !== null && !(v >= 0); el.classList.toggle('invalid', bad); return bad ? NaN : v; };
+    const [v, owe, price, lent] = [get('#hm-v', true), get('#hm-o'), get('#hm-p'), get('#hm-b')], d = $('#hm-d'), day = d.value, late = !!day && day >= today(); d.classList.toggle('invalid', late || (!day && (price !== null || lent !== null))); if ([v, owe, price, lent].some(Number.isNaN) || late || (!day && (price !== null || lent !== null))) return;
+    const add = (name, kind, now, then) => { const a = C.account(st, C.newId('a'), name, kind); a.points[today()] = now; if (day) { a.opened = day; if (then !== null) a.points[day] = then; } };
+    add('Home', 'home', v, price); if (owe || lent) add('Mortgage', 'loan', owe || 0, lent); commit('Added your home');
+  },
+  rewadd: () => {
+    const name = $('#rw-name').value.trim(), kind = $('#rw-kind').value, v = rewardIn($('#rw-v').value, kind); $('#rw-name').classList.toggle('invalid', !name); $('#rw-v').classList.toggle('invalid', !(v >= 0)); if (!name || !(v >= 0)) return;
+    (st.rewards ||= []).push({ id: C.newId('w'), name, kind, points: { [today()]: v } }); commit(`Added ${name}`);
+  },
+  rewsave: (el) => { const x = st.rewards.find((w) => w.id === el.dataset.id), i = el.previousElementSibling, v = rewardIn(i.value, x.kind); if (!(v >= 0)) return i.classList.add('invalid'); x.points[today()] = v; commit(`Saved ${x.name}`); },
+  rewused: (el) => { const x = st.rewards.find((w) => w.id === el.dataset.id); x.points[today()] = 0; commit(`${x.name} is back to zero`); },
+  rewdel: (el) => { const x = st.rewards.find((w) => w.id === el.dataset.id); st.rewards = st.rewards.filter((w) => w !== x); commit(`Removed ${x.name}`); },
   scoreadd: () => {
     const v = +$('#sc-v').value, d = $('#sc-d').value, ok = Number.isInteger(v) && v >= 300 && v <= 850, when = d && d <= today(); $('#sc-v').classList.toggle('invalid', !ok); $('#sc-d').classList.toggle('invalid', !when); if (!ok || !when) return;
     (st.score ||= {})[d] = v; commit(`Saved your score: ${v}`);
@@ -1671,6 +1752,11 @@ const acts = {
     box.querySelector('input').classList.toggle('invalid', Number.isNaN(v)); box.querySelector('select').classList.toggle('invalid', !a); if (Number.isNaN(v) || !a) return;
     C.setPoint(a, ui.bals[i].date, v); ui.bals.splice(i, 1); if (!ui.drafts) dropShots(); commit(`Saved ${money(v)} for ${a.name}`); if (ui.drafts && !ui.bals.length && !ui.drafts.some((d) => d.include)) saveImport(); // nothing left to review
   },
+  shotrew: (el) => {
+    const box = el.closest('.shot-bal'), i = +box.dataset.i, b = ui.bals[i], inp = box.querySelector('input'), sel = box.querySelector('select'), v = rewardIn(inp.value, b.kind); inp.classList.toggle('invalid', !(v >= 0)); sel.classList.toggle('invalid', !sel.value); if (!(v >= 0) || !sel.value) return;
+    let x = (st.rewards ||= []).find((w) => w.id === sel.value); if (!x) st.rewards.push((x = { id: C.newId('w'), name: b.kind === 'pts' ? 'Points' : 'Cash back', kind: b.kind, points: {} }));
+    x.points[b.date] = v; ui.bals.splice(i, 1); if (!ui.drafts) dropShots(); commit(`Saved ${x.name}`); if (ui.drafts && !ui.bals.length && !ui.drafts.some((d) => d.include)) saveImport();
+  },
   shotskip: (el) => { ui.bals.splice(+el.closest('.shot-bal').dataset.i, 1); if (!ui.drafts && !ui.bals.length) dropShots(); render(); },
   impcancel: () => { ui.bals = []; ui.match = null; ui.flash = ''; dropShots(); ui.drafts = null; ui.skipped = 0; ui.skipKeys = []; ui.used.clear(); render(); },
   impsave: saveImport,
@@ -1700,7 +1786,7 @@ const acts = {
   sdelgo: (el) => {
     const id = el.dataset.s, to = $('#moveto').value; if (!to) return alert('Pick where its transactions should go.');
     for (const t of st.txns) if (t.spec === id) t.spec = to;
-    for (const r of Object.values(st.rules)) if (r.spec === id) r.spec = to;
+    for (const r of [...Object.values(st.rules), ...(st.bankRules || [])]) if (r.spec === id) r.spec = to;
     const { name } = spec(id); st.specs = st.specs.filter((s) => s.id !== id); if (st.targets) st.targets = st.targets.filter((t) => t.spec !== id); ui.deleting = null; commit(`Deleted “${name}”`);
   },
   sdelno: () => { ui.deleting = null; render(); },
@@ -1718,7 +1804,7 @@ const acts = {
     const from = $('#mfrom').value.trim(), to = $('#mto').value.trim(); if (!from || !to || from === to) return;
     const n = st.txns.filter((t) => t.desc === from).length; if (!n) return alert(`No transactions are described as “${from}”.`);
     for (const t of st.txns) if (t.desc === from) t.desc = to;
-    for (const r of Object.values(st.rules)) if (r.desc === from) r.desc = to;
+    for (const r of [...Object.values(st.rules), ...(st.bankRules || [])]) if (r.desc === from) r.desc = to;
     if (st.bills?.[from]) { st.bills[to] = st.bills[from]; delete st.bills[from]; }
     if (st.ask[from]) { st.ask[to] = st.ask[from]; delete st.ask[from]; }
     commit(`Renamed ${n} “${from}” to “${to}”`);
@@ -1728,6 +1814,24 @@ const acts = {
     if (!d || !ids.length) return alert('Type a description and pick at least one category.');
     st.ask[d] = ids; commit();
   },
+  trip: (el) => { ui.trip = el.dataset.id; ui.tripQ = ''; render(); },
+  tripnew: () => { ui.tripNew = !ui.tripNew; render(); $('#tr-name')?.focus(); },
+  tripsave: () => {
+    const [n, a, b] = ['#tr-name', '#tr-from', '#tr-to'].map($), name = n.value.trim(), bad = [!name, !a.value, !b.value || b.value < a.value]; [n, a, b].forEach((el, i) => el.classList.toggle('invalid', bad[i])); if (bad.some(Boolean)) return;
+    const t = { id: C.newId('r'), name, from: a.value, to: b.value }; (st.trips ||= []).push(t); ui.trip = t.id; ui.tripNew = false; ui.tripQ = ''; commit(`Added ${name}`);
+  },
+  tripadd: (el) => { const t = st.txns.find((x) => x.id === el.dataset.id), to = tripShown(); t.trip = to.id; ui.tripQ = ''; commit(`Added “${t.desc}” to ${to.name}`); },
+  tripall: () => { const to = tripShown(), l = C.tripSum(st, fl.paid, repeats(), to).more; for (const t of l) t.trip = to.id; commit(`Added ${l.length} purchases to ${to.name}`); },
+  tripdrop: (el) => { const t = st.txns.find((x) => x.id === el.dataset.id); delete t.trip; commit(`Removed “${t.desc}” from the trip`); },
+  tripdel: (el) => { const t = st.trips.find((x) => x.id === el.dataset.id); st.trips = st.trips.filter((x) => x !== t); for (const x of st.txns) if (x.trip === t.id) delete x.trip; ui.trip = ''; commit(`Removed ${t.name}. Its purchases are still here`); },
+  ruledel: (el) => { const k = el.closest('[data-k]').dataset.k, { desc } = st.rules[k]; delete st.rules[k]; commit(`Forgot the rule for ${desc}`); },
+  rulemore: () => { ui.ruleMax += 100; $('#rules').innerHTML = ruleRows(); },
+  rulepast: () => { const l = rulePast(), to = st.rules[ui.rulePast.k].spec; for (const t of l) t.spec = to; ui.rulePast = null; commit(`Moved ${l.length} to ${spec(to).name}`); },
+  ownadd: () => {
+    const [m, d, c, n] = ['#or-match', '#or-desc', '#or-spec', '#or-note'].map($), match = m.value.trim(), desc = d.value.trim(); m.classList.toggle('invalid', match.length < 3); d.classList.toggle('invalid', !desc); if (match.length < 3 || !desc) return;
+    (st.bankRules ||= []).push({ match, desc, ...(c.value && { spec: c.value }), ...(n.value.trim() && { note: n.value.trim() }) }); commit(`Added a rule for ${desc}`);
+  },
+  owndel: (el) => { const [b] = st.bankRules.splice(+el.closest('[data-i]').dataset.i, 1); commit(`Removed the rule for ${b.desc}`); },
   askdel: (el) => { delete st.ask[el.dataset.d]; commit(); },
   font: (el) => { st.settings.font = el.dataset.k; applyScheme(); commit(); },
   scheme: (el) => {
@@ -1797,6 +1901,12 @@ const changes = {
   },
   dtype: (el) => { const d = ui.drafts[+el.closest('tr').dataset.i]; d.type = el.value; d.spec = el.value === 'back' ? 'none' : ''; delete d.links; delete d.credit; delete d.on; if (el.value === 'back') acts.dfind(el); else { if (ui.match?.id === d.id) ui.match = null; render(); } },
   dspec: (el) => { const d = ui.drafts[+el.closest('tr').dataset.i]; d.spec = el.value; delete d.links; delete d.credit; delete d.on; fillSimilar(d); render(); },
+  tripname: (el) => { const t = st.trips.find((x) => x.id === el.dataset.id), v = el.value.trim(); if (v) t.name = v; commit(); },
+  tripday: (el) => { const t = st.trips.find((x) => x.id === el.dataset.id), y = { ...t, [el.dataset.k]: el.value }; if (!el.value || y.to < y.from) return el.classList.add('invalid'); Object.assign(t, y); commit(); },
+  rname: (el) => { const x = st.rules[el.closest('[data-k]').dataset.k], v = el.value.trim(); if (v) x.desc = v; commit(v ? `Next time it will be called ${v}` : ''); },
+  rspec: (el) => { const k = el.closest('[data-k]').dataset.k, x = st.rules[k]; if (!el.value) return render(); ui.rulePast = { k, from: x.spec }; x.spec = el.value === 'none' ? null : el.value; commit(`${x.desc} goes to ${spec(x.spec)?.name || 'Unmatched'} from now on`); },
+  ownrule: (el) => { const b = st.bankRules[+el.closest('[data-i]').dataset.i], k = el.dataset.k, v = el.value.trim(); if ((k === 'match' && v.length < 3) || (k === 'desc' && !v)) return el.classList.add('invalid'); if (v) b[k] = v; else delete b[k]; commit(); },
+  rewper: (el) => { const x = st.rewards.find((w) => w.id === el.dataset.id), v = el.value.trim() ? cents(el.value) : 0; if (!(v >= 0)) return el.classList.add('invalid'); if (v) x.per = v; else delete x.per; commit(); },
   rfrom: (el) => { ui.rfrom = el.value; $('#retag').innerHTML = retagHtml(); },
   gcolor: (el) => { st.groups.find((g) => g.id === el.dataset.g).color = el.value; commit(); },
   gname: (el) => { const v = el.value.trim(); if (v) st.groups.find((g) => g.id === el.dataset.g).name = v; commit(); },
@@ -1823,6 +1933,8 @@ const inputs = {
   mapname: (el) => { ui.maps[0].guess.name = el.value; const b = $('[data-act=mapsave]'); b.disabled = !el.value.trim() || !$('.list-rank'); },
   mq: (el) => { ui.match.q = el.value; $('#mlist').innerHTML = matchList(); },
   q: (el) => { ui.q = el.value; ui.limit = 250; $('#txlist').innerHTML = txRows(); },
+  tripq: (el) => { ui.tripQ = el.value; $('#trip-found').innerHTML = tripFound(tripShown()); },
+  ruleq: (el) => { ui.ruleQ = el.value; ui.ruleMax = 60; $('#rules').innerHTML = ruleRows(); },
   rq: (el) => { ui.rq = el.value; $('#retag').innerHTML = retagHtml(); },
   ddesc: (el) => { const d = ui.drafts[+el.closest('tr').dataset.i]; d.desc = el.value; el.classList.toggle('invalid', d.include && !d.desc.trim()); refreshImportHead(); },
 };

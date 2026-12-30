@@ -29,10 +29,12 @@ export function defaultState() {
     // Any transaction may carry: ok ['vague'|'dup'] (reviewed), raw (the bank's text), acct ('chk'|'card').
     rules: {}, // merchantKey -> {desc, spec, type}
     ask: { Uber: [id('Going Out (Drinks)'), id('Travel / Vacation'), id('Transportation')] },
-    bankRules: [], // your own import rules: {match, desc, note}, matched against the bank's text
+    bankRules: [], // your own import rules: {match, desc, spec, note}, matched against the bank's text before anything remembered
+    trips: [], // {id, name, from, to}; a purchase belongs to one through its own trip id
+    rewards: [], // cash back and points, kept out of net worth: {id, name, kind: 'cash'|'pts', per (cents 100 points are worth), points {date: cents or points}}
     bills: {}, // description -> 'bill' | 'sub' | 'no', your answer to "is this a bill?"
     score: {}, // credit scores you typed: date -> number
-    accounts: [], // {id, name, kind: 'cash'|'invest'|'card', points {date: cents}, basis {date: cents}, moves {date: cents put in}}; card points are what you owe
+    accounts: [], // {id, name, kind: 'cash'|'invest'|'home'|'loan'|'card', points {date: cents}, basis {date: cents}, moves {date: cents put in}}; card and loan (mortgage) points are what you owe
     places: {}, // where imports came from -> date of the last one
     formats: {}, // header line -> how to read that file
     goals: [], // {id, name, target, by, track, start {date, v}, adds [{date, amt}]}
@@ -204,7 +206,18 @@ export function readShot(text, now = new Date()) {
   });
   const rank = (b) => (/current/i.test(b.label) ? 0 : /available|statement/i.test(b.label) ? 2 : 1), balance = balances.sort((x, y) => rank(x) - rank(y))[0], kind = /credit/i.test(text) ? 'card' : /brokerage|invest|portfolio/i.test(text) ? 'invest' : 'cash';
   if (balance) balance.pending = kind === 'card' ? rows.reduce((t, x) => t + (x.pending ? (x.dir === 'out' ? x.amt : -x.amt) : 0), 0) : 0; // cards leave pending purchases out of the balance
-  return { rows, balance, kind };
+  return { rows, balance, kind, reward: readReward(lines) };
+}
+// Cash back or points on a rewards screen: the number beside the words, or on the line above or below them. Offers and rates are not balances.
+function readReward(lines) {
+  const offer = /earn|bonus|offer|up to|%|per \$|\bget\b|redeem \d/i, num = (l) => l.match(/(\$\s?)?(\d{1,3}(?:,\d{3})+|\d+)(\.\d{2})?(?![\d.%])/), bare = (l = '') => /^\$?\s?[\d,]+(\.\d{2})?$/.test(l) && !offer.test(l) && num(l);
+  for (const [i, l] of lines.entries()) {
+    const word = l.match(/cash ?back|rewards?|\bpoints\b|\bpts\b/i); if (!word || offer.test(l) || l.split(/\s+/).length > 7) continue;
+    const m = num(l) || bare(lines[i + 1]) || bare(lines[i - 1]); if (!m) continue;
+    const pts = /points|pts/i.test(l) && !m[1]; if (!pts && !m[1] && !m[3]) continue;
+    return { label: l, kind: pts ? 'pts' : 'cash', v: pts ? Number(m[2].replace(/,/g, '')) : toCents(m[2] + (m[3] || '')) };
+  }
+  return null;
 }
 // A transaction you already have that looks like this one, when either of them was typed by hand or came from a screenshot (bank rows carry acct 'chk', 'card' or 'x-…').
 // Money in never matches money out: a payback often has the same amount as the purchase it is for.
@@ -242,7 +255,7 @@ export function classify(row, st) {
   if (broker) return { ...draft, type: 'inv', spec: null, desc: titleCase(broker[0]), amt: row.dir === 'out' ? row.amt : -row.amt };
   if (/MONTHLY INTEREST PAID/.test(R)) return { ...draft, desc: 'Interest', spec: sp('Investment Income') };
   const own = (st.bankRules || []).find((b) => R.includes(b.match.toUpperCase()));
-  if (own) return withAsk({ ...draft, desc: own.desc, note: own.note || '' }, st);
+  if (own) return withAsk({ ...draft, desc: own.desc, note: own.note || '', ...(specById(st, own.spec) && fitDir(st, row.dir, { type: 'n', spec: own.spec })) }, st);
   if (BLANK_RE.test(R)) return { ...draft, type: row.dir === 'in' && !/DEPOSIT\b(?! FROM)/.test(R) ? 'back' : 'n', note: 'Add what this was for' };
   const rule = st.rules[merchantKey(row.raw)];
   if (rule && (!rule.spec || specById(st, rule.spec))) return withAsk({ ...draft, desc: rule.desc, ...fitDir(st, row.dir, rule) }, st);
@@ -479,7 +492,7 @@ export function valueAt(points, day) {
 // Total of the accounts that have any value. null while one of them has none yet for that day.
 export function worthAt(accounts, day) {
   const list = accounts.filter((a) => Object.keys(a.points).length); if (!list.length) return null;
-  let sum = 0; for (const a of list) { const p = valueAt(a.points, day) || (day <= a.opened && { v: 0 }); if (!p) return null; sum += a.kind === 'card' ? -p.v : p.v; }
+  let sum = 0; for (const a of list) { const p = valueAt(a.points, day) || (day <= a.opened && { v: 0 }); if (!p) return null; sum += ['card', 'loan'].includes(a.kind) ? -p.v : p.v; }
   return sum;
 }
 // How much of your card limits is in use. Accounts without a limit (a loan, or one you have not filled in) are left out.
@@ -678,9 +691,9 @@ export function toCsv(st, txns, paid = {}) {
   const name = new Map(st.txns.map((t) => [t.id, t.desc])), kinds = { n: 'Regular', back: 'Repayment', inv: 'Invested' };
   const rows = txns.map((t) => {
     const g = groupOf(st, t.spec), plus = t.type === 'back' || g?.kind === 'income', c = (v) => Number((v / 100).toFixed(2));
-    return [t.date, t.desc, kinds[t.type], specById(st, t.spec)?.name || '', t.type === 'inv' ? '' : g?.name || '', c(plus ? t.amt : -t.amt), paid[t.id] ? c(paid[t.id]) : '', (t.links || []).map((l) => name.get(l.id)).filter(Boolean).join('; '), t.raw || ''];
+    return [t.date, t.desc, kinds[t.type], specById(st, t.spec)?.name || '', t.type === 'inv' ? '' : g?.name || '', c(plus ? t.amt : -t.amt), paid[t.id] ? c(paid[t.id]) : '', (t.links || []).map((l) => name.get(l.id)).filter(Boolean).join('; '), (st.trips || []).find((x) => x.id === t.trip)?.name || '', t.raw || ''];
   });
-  return [['Date', 'Description', 'Type', 'Category', 'Group', 'Amount', 'Paid back to you', 'Repayment for', 'Bank text'], ...rows].map((x) => x.map(cell).join(',')).join('\r\n');
+  return [['Date', 'Description', 'Type', 'Category', 'Group', 'Amount', 'Paid back to you', 'Repayment for', 'Trip', 'Bank text'], ...rows].map((x) => x.map(cell).join(',')).join('\r\n');
 }
 
 // Purchases you marked as waiting on payback, with what is still missing. A matched repayment lowers it, and it drops off at zero.
@@ -717,4 +730,18 @@ export function whyDifferent(st, list, cur, others, cut = '') {
   for (const t of list) if (t.type === 'n' && t.date.startsWith(cur) && (!cut || t.date.slice(at) <= cut) && t.amt > (top[t.spec]?.amt || 0)) top[t.spec] = t;
   const rows = [...new Set([mine, ...past].flatMap(Object.keys))].map((id) => { const v = mine[id] || 0, usual = Math.round(past.reduce((a, b) => a + (b[id] || 0), 0) / past.length); return { id, v, usual, d: v - usual, top: top[id] }; }).filter((x) => x.d).sort((a, b) => Math.abs(b.d) - Math.abs(a.d));
   return { rows, d: rows.reduce((a, x) => a + x.d, 0) };
+}
+
+// One trip: its purchases, what they cost you after repayments, and what else you bought on those days (regular bills left out).
+export function tripSum(st, paid, reps, trip) {
+  const mine = st.txns.filter((t) => t.trip === trip.id && isPurchase(st, t)), share = (t) => t.amt - (paid[t.id] || 0), by = {}, bills = new Set(reps.filter((r) => ['bill', 'sub'].includes(r.as)).map((r) => r.desc));
+  for (const t of mine) by[t.spec] = (by[t.spec] || 0) + share(t);
+  const total = mine.reduce((a, t) => a + share(t), 0), days = daysBetween(trip.from, trip.to) + 1;
+  return { mine, total, days, perDay: total / days, by: Object.entries(by).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]), more: st.txns.filter((t) => !t.trip && t.date >= trip.from && t.date <= trip.to && isPurchase(st, t) && !bills.has(t.desc)) };
+}
+
+// A cash back or points balance today, and what it is worth: nothing is guessed for points until you say what 100 are worth.
+export function rewardNow(r, day) {
+  const p = valueAt(r.points, day); if (!p) return null;
+  return { ...p, worth: r.kind === 'cash' ? p.v : r.per ? Math.round((p.v / 100) * r.per) : null };
 }
