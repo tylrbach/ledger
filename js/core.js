@@ -117,6 +117,8 @@ export function readCsv(text, fileName, formats = {}) {
     for (const r of all.slice(1)) if (/^(MoneyLink|Wire|Funds Received|Journal)/.test(r[c('Action')])) { const d = toDate(r[c('Date')]); if (d) moves[d] = (moves[d] || 0) + toCents(r[c('Amount')]); }
     return { kind: 'moves', id: 'sch-' + n[2], name: n[1].replaceAll('_', ' '), moves, until: toDate(all[1]?.[0] || '') };
   }
+  const vh = all.findIndex((r) => r.includes('Datetime') && r.includes('Funding Source'));
+  if (vh >= 0) return { kind: 'venmo', lines: readVenmo(all.slice(vh + 1), all[vh].map((x) => x.trim())) };
   if (h.includes('Transaction Description') || h.includes('Card No.')) {
     const rows = parseBankCsv(text), out = { kind: 'txns', place: 'cap', rows }, b = h.indexOf('Balance');
     if (b >= 0 && rows.length) { // the day's last balance: the first line of a day when newest comes first
@@ -135,6 +137,28 @@ export function readCsv(text, fileName, formats = {}) {
   if (f) return { kind: 'txns', place: f.name, rows: readRows(all.slice(start + 1), f) };
   const find = (re) => head.findIndex((x) => re.test(x));
   return { kind: 'unknown', sig, head, body: all.slice(start + 1), guess: { name: '', date: find(/date/i), desc: find(/desc|payee|merchant|name|memo/i), amt: find(/amount|value/i), out: find(/debit|withdraw|money out|paid out/i), in: find(/credit|deposit|money in|paid in/i), flip: false } };
+}
+// Venmo statement lines: {id, at, who, note, amt (+ is money to you)}. bank: paid straight from your bank; move: Venmo balance sent to your bank.
+function readVenmo(body, head) {
+  const c = (n) => head.findIndex((x) => x.startsWith(n)), at = { id: c('ID'), t: c('Datetime'), type: c('Type'), st: c('Status'), note: c('Note'), from: c('From'), to: c('To'), amt: c('Amount (total)'), fund: c('Funding Source') };
+  return body.filter((r) => toDate(r[at.t] || '') && /complete|issued/i.test(r[at.st])).map((r) => {
+    const amt = toCents(r[at.amt].replace(/\s/g, '').replace('+', '')), type = r[at.type], fund = (r[at.fund] || '').trim(), asked = /charge/i.test(type);
+    return { id: r[at.id].replace(/\W/g, ''), at: r[at.t].trim(), who: (r[asked === amt > 0 ? at.to : at.from] || '').trim(), note: (r[at.note] || '').trim(), amt, ...(/transfer/i.test(type) ? { move: true } : amt < 0 && fund && !/venmo balance/i.test(fund) ? { bank: true } : {}) };
+  });
+}
+// Keeps every line once, so statements and bank files can come in any order.
+export function mergeVenmo(st, lines) {
+  const has = new Set((st.venmo ||= []).map((l) => l.id)), fresh = lines.filter((l) => !has.has(l.id));
+  st.venmo.push(...fresh); st.venmo.sort((a, b) => a.at.localeCompare(b.at)); return fresh.length;
+}
+// The Venmo lines behind one bank row: {parts, move?, rest}. A cashout is everything since the cashout before it; rest is what those lines do not explain.
+export function venmoFor(lines, row, used = new Set()) {
+  if (!/VENMO/i.test(row.raw || '')) return null;
+  const gap = (l) => daysBetween(l.at.slice(0, 10), row.date), pick = (key) => lines.filter((l) => l[key] && !used.has(l.id) && l.amt === -row.amt && gap(l) >= -1 && gap(l) <= 7).sort((a, b) => gap(a) - gap(b))[0];
+  if (row.dir === 'out') { const l = pick('bank'); return l ? { parts: [l], rest: 0 } : null; }
+  const move = pick('move'); if (!move) return null;
+  const i = lines.indexOf(move), from = lines.slice(0, i).findLastIndex((l) => l.move) + 1, parts = lines.slice(from, i).filter((l) => !l.bank);
+  return parts.length ? { parts, move, rest: row.amt - parts.reduce((a, l) => a + l.amt, 0) } : null;
 }
 // f: column numbers for date, desc and either amt or out/in; flip when purchases are written as positive amounts.
 export function readRows(body, f) {
@@ -164,13 +188,14 @@ export function readShot(text, now = new Date()) {
   const lines = text.split('\n').map((x) => x.trim()).filter(Boolean), found = [], balances = [];
   const clean = (x) => { const w = x.trim().split(/\s+/); while (w.length > 1 && /^([^A-Za-z0-9]+|[a-z])$/.test(w[0])) w.shift(); return w.join(' ').replace(/[^A-Za-z0-9.)]+$/, ''); }, words = (x) => (x.match(/[A-Za-z]/g) || []).length >= 2;
   const amount = (l) => l.match(/(^|[\s(])([+\-−–]?)\s?\$?\s?([+\-−–]?)(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})(?![\d.])/);
+  const unread = (l) => l.match(/(^|\s)(-?)()\$\s?(?=[\d,]*[A-Za-z|])([\dA-Za-z|,]{1,7})\.(\d{2})(?![\d.])/); // the reader mistook a digit for a letter
   lines.forEach((l, i) => {
-    const m = amount(l); if (!m) return;
-    const v = toCents(m[4] + '.' + m[5]), own = shotDate(l.slice(0, m.index), now); let label = clean(own ? own.rest : l.slice(0, m.index));
+    const m = amount(l) || unread(l); if (!m) return;
+    const v = amount(l) ? toCents(m[4] + '.' + m[5]) : 0, own = shotDate(l.slice(0, m.index), now); let label = clean(own ? own.rest : l.slice(0, m.index));
     if (!words(label)) { const up = lines[i - 1] || ''; label = i && !amount(up) && !shotDate(up, now) ? clean(up) : ''; }
-    if (!words(label)) return;
-    if (SUMMARY.test(label)) { if (/balance|you owe|account value/i.test(label)) balances.push({ label, v: /[-−–]/.test(m[2] + m[3]) ? -v : v }); return; }
-    if (v) found.push({ i, raw: label, amt: v, dir: (m[2] + m[3]).includes('+') || /refund|deposit|payroll/i.test(label) ? 'in' : 'out', date: own?.date });
+    if (!words(label) || label.includes('$') || label.split(/\s+/).length > 8) return; // an ad or a sentence, not a purchase
+    if (SUMMARY.test(label)) { if (v && /balance|you owe|account value/i.test(label)) balances.push({ label, v: /[-−–]/.test(m[2] + m[3]) ? -v : v }); return; }
+    if (v || !amount(l)) found.push({ i, raw: label, amt: v, dir: (m[2] + m[3]).includes('+') || /refund|deposit|payroll/i.test(label) ? 'in' : 'out', date: own?.date });
   });
   const heads = lines.map((l, i) => { const d = !amount(l) && shotDate(l, now); return d && !words(d.rest.replace(/\b(pending|posted|at|am|pm)\b/gi, '')) ? { i, date: d.date } : null; }).filter(Boolean), above = found.length && heads.some((h) => h.i < found[0].i);
   const rows = found.map((f, n) => {
@@ -201,7 +226,8 @@ export function merchantKey(raw) {
     .split(' ').slice(0, 3).join(' ');
 }
 
-const BLANK_RE = /VENMO|CASH APP|APPLE CASH|ZELLE/; // descriptions vary per payment: never remembered
+const BLANK_RE = /VENMO|CASH APP|APPLE CASH|ZELLE|CHECK DEPOSIT|MOBILE DEPOSIT/; // descriptions vary per payment: never remembered
+export const varies = (raw) => BLANK_RE.test(raw.toUpperCase());
 const titleCase = (s) => s.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
 
 // One bank row -> {skip: reason} or a draft transaction for the review table.
@@ -217,18 +243,26 @@ export function classify(row, st) {
   if (/MONTHLY INTEREST PAID/.test(R)) return { ...draft, desc: 'Interest', spec: sp('Investment Income') };
   const own = (st.bankRules || []).find((b) => R.includes(b.match.toUpperCase()));
   if (own) return withAsk({ ...draft, desc: own.desc, note: own.note || '' }, st);
-  if (BLANK_RE.test(R)) return { ...draft, type: row.dir === 'in' ? 'back' : 'n', note: 'Add what this was for' };
+  if (BLANK_RE.test(R)) return { ...draft, type: row.dir === 'in' && !/DEPOSIT\b(?! FROM)/.test(R) ? 'back' : 'n', note: 'Add what this was for' };
   const rule = st.rules[merchantKey(row.raw)];
-  if (rule && (!rule.spec || specById(st, rule.spec))) return withAsk({ ...draft, desc: rule.desc, spec: rule.spec, type: rule.type }, st);
+  if (rule && (!rule.spec || specById(st, rule.spec))) return withAsk({ ...draft, desc: rule.desc, ...fitDir(st, row.dir, rule) }, st);
   if (/PAYROLL|DIRECT DEP/.test(R)) return { ...draft, spec: sp('Salary'), desc: titleCase(merchantKey(row.raw).replace(/ PAYROLL.*| DIRECT.*/, '')) };
   if (/TREAS/.test(R)) return { ...draft, spec: sp('Other'), desc: 'Tax Refund' };
   return draft;
+}
+// A remembered type and category, corrected for which way the money went: a refund from a store is not a purchase, and a bill is never a repayment.
+export function fitDir(st, dir, { type, spec }) {
+  const income = groupOf(st, spec)?.kind === 'income';
+  if (dir === 'out' && type === 'back') return { type: 'n', spec: income ? '' : spec || '' };
+  if (dir === 'out' && income) return { type: 'n', spec: '' };
+  if (dir === 'in' && type === 'n' && spec && !income) return { type: 'back', spec };
+  return { type, spec };
 }
 function withAsk(d, st) { return st.ask[d.desc] ? { ...d, spec: '', note: d.note || 'Pick one' } : d; }
 
 // Remember what the user chose for this merchant.
 export function learn(st, row, t) {
-  if (BLANK_RE.test(row.raw.toUpperCase()) || t.type === 'inv') return;
+  if (varies(row.raw) || t.type === 'inv') return;
   st.rules[merchantKey(row.raw)] = { desc: t.desc, spec: t.spec, type: t.type };
 }
 
@@ -306,11 +340,24 @@ export function suggest(st, back, paid, n = 6) {
   }
   return out.sort((a, b) => a.score - b.score).slice(0, n);
 }
+// The one purchase a payment to you is most likely for, or null: the exact amount, then a shared word, then an even split.
+export function likely(st, back, paid) {
+  const words = (s) => (s || '').toLowerCase().match(/[a-z]{4,}/g) || [], mine = new Set(words(back.desc)); let best = null;
+  for (const p of st.txns) {
+    if (!isPurchase(st, p)) continue;
+    const days = daysBetween(p.date, back.date), open = p.amt - (paid[p.id] || 0); if (days < -3 || days > 60 || open <= 0) continue;
+    const share = back.amt % 100 ? [2, 3, 4, 5].find((k) => Math.abs(p.amt / k - back.amt) <= 2) : 0;
+    const rank = open === back.amt ? 0 : open * 1.1 >= back.amt && words(p.desc).some((w) => mine.has(w)) ? 1 : share && open >= back.amt - 2 ? 2 : 3;
+    if (rank < 3 && (!best || rank < best.rank || (rank === best.rank && Math.abs(days) < best.days))) best = { p, open, rank, days: Math.abs(days), share: rank === 2 ? share : 0 };
+  }
+  return best;
+}
 const VAGUE_RE = /^(venmo|cash app|apple cash|zelle|check|paypal)$/i;
-// Everything worth a second look, newest first: [{t, why: 'back'|'vague'|'dup', other?}]
+// Everything worth a second look, newest first: [{t, why: 'back'|'vague'|'dup'|'way', other?}]
 export function attention(st) {
-  const out = [], last = {};
+  const out = [], last = {}, sent = new Set(st.seen.filter((k) => /\|out#\d+$/.test(k)).map((k) => k.replace(/#\d+$/, '')));
   for (const t of [...st.txns].sort((a, b) => a.date.localeCompare(b.date))) {
+    if (t.type === 'back' && t.raw && !t.links && !t.ok?.includes('way') && sent.has(`${t.acct}|${t.date}|${t.raw}|${t.amt}|out`)) { out.push({ t, why: 'way' }); continue; }
     if (t.type === 'back') { if (!t.spec && !t.credit && !(t.links || []).some((l) => isPurchase(st, st.txns.find((x) => x.id === l.id)))) out.push({ t, why: 'back' }); continue; }
     if (t.type !== 'n') continue;
     const key = t.desc + '|' + t.amt + '|' + t.spec, prev = last[key]; last[key] = t;

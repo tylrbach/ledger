@@ -1,7 +1,7 @@
 // Run: node --test test/   (fixtures are made up; never put real data in this repo)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readShot, twin, review, creditUsed, rollCard, setPoint, scoreBand, defaultState, parseBankCsv, importKeys, classify, learn, merchantKey, summarize, didYouMean, groupNights, toCents, slug, flow, suggest, attention, applyUpdate, isState, isoDay, repeats, nextDate, sources, readCsv, readRows, toDate, valueAt, worthAt, putIn, ruleAmount, targetStatus, goalStatus, account, addDays, monday, upcoming, forecast, safeToSpend, recap, noSpend, onThisDay } from '../js/core.js';
+import { likely, mergeVenmo, venmoFor, fitDir, readShot, twin, review, creditUsed, rollCard, setPoint, scoreBand, defaultState, parseBankCsv, importKeys, classify, learn, merchantKey, summarize, didYouMean, groupNights, toCents, slug, flow, suggest, attention, applyUpdate, isState, isoDay, repeats, nextDate, sources, readCsv, readRows, toDate, valueAt, worthAt, putIn, ruleAmount, targetStatus, goalStatus, account, addDays, monday, upcoming, forecast, safeToSpend, recap, noSpend, onThisDay } from '../js/core.js';
 
 const CHK = `Account Number,Transaction Description,Transaction Date,Transaction Type,Transaction Amount,Balance
 1111,Deposit from ACME CO PAYROLL,12/18/26,Credit,1000.50,2000
@@ -276,4 +276,44 @@ test('a file with ids or colors that could carry page code is refused', () => {
   const ok = defaultState(); ok.txns.push({ id: 't1', amt: 500, date: '2026-05-01', type: 'n' }); assert.ok(isState(ok));
   const bad = (f) => { const s = structuredClone(ok); f(s); return isState(s); };
   assert.ok(!bad((s) => { s.txns[0].id = '"><img src=x onerror=alert(1)>'; })); assert.ok(!bad((s) => { s.specs[0].id = 'a b'; })); assert.ok(!bad((s) => { s.groups[0].color = 'red" x="'; }));
+});
+
+const VEN = `Account Statement - (@Example) ,,,,,,,,,,,,,,,,,,,,,
+Account Activity,,,,,,,,,,,,,,,,,,,,,
+,ID,Datetime,Type,Status,Note,From,To,Amount (total),Amount (tip),Amount (tax),Amount (fee),Tax Rate,Tax Exempt,Funding Source,Destination,Beginning Balance
+,,,,,,,,,,,,,,,,$5.00
+,1,2026-03-01T10:00:00,Payment,Complete,Pizza,Ann Example,Me Example,+ $12.00,,0,,0,,,Venmo balance,
+,2,2026-03-02T10:00:00,Charge,Complete,Tacos,Me Example,Bob Example,+ $20.00,,0,,0,,,Venmo balance,
+,3,2026-03-02T11:00:00,Payment,Complete,Gum,Me Example,Cy Example,- $2.00,,0,,0,,Venmo balance,,
+,4,2026-03-02T12:00:00,Standard Transfer,Issued,,,,- $35.00,,,,,,,BANK,
+,5,2026-03-04T09:00:00,Payment,Complete,Lamp,Me Example,Dee Example,- $40.00,,0,,0,,BANK Checking,,
+,6,2026-03-05T09:00:00,Payment,Complete,Late,Ann Example,Me Example,+ $7.00,,0,,0,,,Venmo balance,
+,,,,,,,,,,,,,,,,,$7.00`;
+test('Venmo statement lines up with bank rows, whatever order they come in', () => {
+  const st = defaultState(), f = readCsv(VEN, 'v.csv'); assert.equal(f.kind, 'venmo'); assert.equal(f.lines.length, 6);
+  assert.equal(mergeVenmo(st, f.lines), 6); assert.equal(mergeVenmo(st, readCsv(VEN, 'v.csv').lines), 0);
+  const cash = venmoFor(st.venmo, { raw: 'Deposit from VENMO CASHOUT', dir: 'in', amt: 3500, date: '2026-03-03' });
+  assert.deepEqual(cash.parts.map((l) => [l.who, l.amt]), [['Ann Example', 1200], ['Bob Example', 2000], ['Cy Example', -200]]); assert.equal(cash.rest, 500); // $5 was there before
+  const paid = { raw: 'Withdrawal from VENMO PAYMENT', dir: 'out', amt: 4000, date: '2026-03-06' };
+  assert.equal(venmoFor(st.venmo, paid).parts[0].note, 'Lamp'); assert.equal(venmoFor(st.venmo, paid, new Set(['5'])), null);
+  assert.equal(venmoFor(st.venmo, { ...paid, date: '2026-04-06' }), null); assert.equal(venmoFor(st.venmo, { ...paid, raw: 'OTHER' }), null);
+});
+test('a remembered label follows the direction of the money', () => {
+  const st = defaultState(), row = (raw, dir) => ({ acct: 'card', date: '2026-03-01', raw, amt: 100, dir, cat: '' });
+  learn(st, row('CITY POWER', 'in'), { desc: 'Power', spec: slug('Utilities'), type: 'back' });
+  assert.equal(classify(row('CITY POWER', 'out'), st).type, 'n'); assert.equal(classify(row('CITY POWER', 'in'), st).type, 'back');
+  assert.deepEqual(fitDir(st, 'out', { type: 'n', spec: slug('Salary') }), { type: 'n', spec: '' }); assert.equal(fitDir(st, 'in', { type: 'n', spec: slug('Shopping') }).type, 'back');
+  learn(st, row('Check Deposit (Mobile)', 'in'), { desc: 'Gift', spec: slug('Gift Received'), type: 'n' }); assert.equal(classify(row('Check Deposit (Mobile)', 'in'), st).desc, '');
+  st.txns.push({ id: 'a', date: '2026-03-01', desc: 'Power', type: 'back', spec: slug('Utilities'), amt: 100, raw: 'CITY POWER', acct: 'card' }); st.seen.push('card|2026-03-01|CITY POWER|100|out#1');
+  assert.equal(attention(st)[0].why, 'way'); st.txns[0].type = 'n'; assert.equal(attention(st).length, 0);
+});
+test('likely finds the purchase a payment was for', () => {
+  const st = defaultState(), buy = (id, desc, amt, date) => st.txns.push({ id, desc, amt, date, type: 'n', spec: slug('Shopping') }), hit = (desc, amt) => likely(st, { desc, amt, date: '2026-03-10' }, {})?.p.id;
+  buy('a', 'Concert', 9000, '2026-03-01'); buy('b', 'Camping tent', 12000, '2026-03-02'); buy('c', 'Dinner', 8642, '2026-03-05');
+  assert.equal(hit('', 9000), 'a'); assert.equal(hit('Tent', 5000), 'b'); assert.equal(hit('', 4321), 'c'); assert.equal(hit('', 4500), undefined);
+  assert.equal(likely(st, { desc: '', amt: 9000, date: '2026-03-10' }, { a: 9000 }), null);
+});
+test('screenshots: an ad is not a purchase, and an unreadable amount is asked about', () => {
+  const r = readShot('Big Bank Card, earn up to $900 in travel value 6.10\nCorner Shop $8S.40\nMarch 3\nCorner Shop $4.20\nMarch 2', new Date(2026, 2, 5));
+  assert.deepEqual(r.rows.map((x) => [x.raw, x.amt, x.date]), [['Corner Shop', 0, '2026-03-03'], ['Corner Shop', 420, '2026-03-02']]);
 });

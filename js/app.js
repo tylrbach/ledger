@@ -260,7 +260,7 @@ function render() {
   const count = (id) => (id === 'transactions' && need ? `<span class="nav-count" aria-label="${need} need attention">${need}</span>` : '');
   const link = (p) => `<a href="#${p.id}" data-act="gopage" class="${p.id === r ? 'on' : ''}"${p.id === r ? ' aria-current="page"' : ''}>${p.icon}<span>${esc(p.name)}</span>${count(p.id)}</a>`;
   // Slide direction: later in time or further down the menu comes in from the right.
-  const dir = ui.lastRoute && ui.lastRoute !== r ? Math.sign(idx(r) - idx(ui.lastRoute)) : ui.slide;
+  const fresh = ui.lastRoute !== r, dir = ui.lastRoute && fresh ? Math.sign(idx(r) - idx(ui.lastRoute)) : ui.slide;
   ui.lastRoute = r; ui.slide = 0; ui.justOpened = null; ui.restored = null;
   app.innerHTML = `<div class="shell ${ui.navOpen ? '' : 'nav-closed'}"><nav id="nav" style="--t:-${(performance.now() / 1000).toFixed(1)}s" ${ui.navOpen ? '' : 'inert'}><input class="brand" data-ch="title" value="${esc(ledgerName())}" maxlength="24" aria-label="Title of your ledger" title="Click to rename">
     ${menuGroups(link)}
@@ -272,7 +272,7 @@ function render() {
       <div popover id="pages" aria-label="Pages">${menuGroups((p) => link(p).replace('<a ', p.id === r ? '<a autofocus ' : '<a '))}</div>
       <div class="tb-side tb-right">${right}</div></div>
       ${ui.compare && PERIOD_PAGES.has(r) ? compareRow() : ''}</div>
-    <div class="page-body ${dir > 0 ? 'from-right' : dir < 0 ? 'from-left' : ''}">${body}</div></main></div><div id="bubble" role="tooltip" hidden></div>
+    <div class="page-body ${fresh ? 'enter' : ''} ${dir > 0 ? 'from-right' : dir < 0 ? 'from-left' : ''}">${body}</div></main></div><div id="bubble" role="tooltip" hidden></div>
     ${ui.toast ? `<div class="toast" role="status">${ui.toast.undo ? '<svg class="tick" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path pathLength="1" d="M4 10.500l4 4 8-9"/></svg>' : ''}<span>${esc(ui.toast.text)}</span>${ui.toast.undo ? ' <button data-act="undo">Undo</button>' : ''}</div>` : ''}`;
   renderStatus();
   fitHome();
@@ -335,7 +335,7 @@ function overview() {
   const cur = C.summarize(st, fl.list.filter(inPeriod()));
   const cmp = comparison(); const c = cmp.s || {};
   const goal = (st.settings.goal || 0) * 100 * (isM ? 1 : 12);
-  const stat = (key, label, v, goodUp, cv, sub) => `<div class="card stat spot" style="--c:var(--m-${key})"><div class="label"><span class="dot"></span>${label}</div><div class="big num" data-count="${v}" data-ck="${key}">${money(v, true)}</div>
+  const stat = (key, label, v, goodUp, cv, sub) => `<div class="card stat spot ${key === 'savings' ? 'hero' : ''}" style="--c:var(--m-${key})"><div class="label"><span class="dot"></span>${label}</div><div class="big num" data-count="${v}" data-ck="${key}">${money(v, true)}</div>
     <div class="small">${delta(v - (cv || 0), goodUp, cmp)}</div><div class="sub">${sub}</div></div>`;
   const expenseGroups = st.groups.filter((g) => g.kind !== 'income');
   const vals = expenseGroups.flatMap((g) => st.specs.filter((s) => s.group === g.id).map((s) => cur.bySpec[s.id] || 0));
@@ -344,7 +344,7 @@ function overview() {
     const rows = st.specs.filter((s) => s.group === g.id && (cur.bySpec[s.id] || 0) !== 0).sort((a, b) => cur.bySpec[b.id] - cur.bySpec[a.id]);
     const total = rows.reduce((a, s) => a + cur.bySpec[s.id], 0);
     const inc = g.kind === 'income', of = inc ? cur.income : cur.spending;
-    return `<div class="card"><h2><span class="dot" style="background:${tone(g.color)}"></span>${esc(g.name)}</h2><div class="bars">
+    return `<div class="card"><div class="card-head"><h2><span class="dot" style="background:${tone(g.color)}"></span>${esc(g.name)}</h2><span class="num head-total">${money(total)} <span class="muted small">${pct(total, of)}% of ${inc ? 'income' : 'spending'}</span></span></div><div class="bars">
       ${rows.length ? rows.map((s) => {
         const v = cur.bySpec[s.id], cv = c.bySpec?.[s.id] || 0, back = cur.backBySpec[s.id];
         const d = cmp.s ? v - cv : 0;
@@ -353,7 +353,7 @@ function overview() {
           <div class="amt ${v < 0 ? 'good' : ''}">${v < 0 ? '+' + money(-v) : money(v)}</div><div class="pct">${pct(v, of)}%</div><div class="delta">${cmp.s && Math.round(d) ? `<span class="${d > 0 === inc ? 'good' : 'bad'}">${d > 0 ? '▲' : '▼'} ${short(Math.abs(d))}</span>` : ''}</div>
           ${back ? `<div class="note">${v < 0 && !inc ? 'More came back than you spent: ' : 'after '}${money(back)} of repayments</div>` : ''}</div>`;
       }).join('') : '<p class="muted small">Nothing this period.</p>'}
-      </div><div class="total"><span>Total</span><span class="num">${money(total)} <span class="muted small">${pct(total, of)}% of ${inc ? 'income' : 'spending'}</span></span></div></div>`;
+      </div></div>`;
   };
   const live = isM && ui.ym === today().slice(0, 7);
   return `<div class="page-title"><h1>${esc(periodName())}</h1><p class="lede">Income ${money(cur.income, true)} · Spending ${money(cur.spending, true)}${cur.unassigned ? ` (after ${money(cur.unassigned, true)} of <button class="link" data-act="goatt">unmatched repayments</button>)` : ''}</p></div>${live ? showRow('forecast', 'safe') : ''}
@@ -503,7 +503,7 @@ function breakdown() {
 }
 
 // ---------- trends ----------
-function chart(rows, bars, line) {
+function chart(rows, bars, line, calm) { // calm: the latest month is strong, the ones before it are quiet
   const W = 1000, H = 250, L = 52, B = 26, n = Math.max(1, rows.length);
   const vals = rows.flatMap((r) => [...bars.map((b) => r[b.k]), line ? r[line.k] : 0]);
   const max = Math.max(1, ...vals), min = Math.min(0, ...vals);
@@ -516,7 +516,7 @@ function chart(rows, bars, line) {
     const x0 = L + i * bw + bw * 0.11;
     bars.forEach((b, j) => {
       const v = r[b.k], top = Math.min(y(v), y(0)), h = Math.max(1, Math.abs(y(v) - y(0)));
-      s += `<rect x="${x0 + j * inner}" y="${top}" width="${Math.max(1, inner - 1)}" height="${h}" rx="2" fill="${b.color}" ${r.est ? 'opacity=".45" ' : ''}pointer-events="none"/>`;
+      s += `<rect x="${x0 + j * inner}" y="${top}" width="${Math.max(1, inner - 1)}" height="${h}" rx="${Math.min(4, inner / 3)}" fill="${b.color}" ${r.est || (calm && i < n - 1) ? 'opacity=".45" ' : ''}pointer-events="none"/>`;
     });
     const every = Math.ceil(n / 18);
     if (i % every === 0) s += `<text x="${L + i * bw + bw / 2}" y="${H - 8}" text-anchor="middle">${r.tick}</text>`;
@@ -574,7 +574,7 @@ function trends() {
   const maxSave = Math.max(1, ...ys.map((r) => Math.abs(r.savings)));
   return `<p class="lede">${ui.trend === 'all' ? 'Every month since you started tracking.' : `Month by month through ${ui.trend}.`}</p>
     <div class="card"><h2>Income vs. spending</h2>
-      ${chart(sums, [{ k: 'income', label: 'Income', color: METRIC.income }, { k: 'spending', label: 'Spending', color: METRIC.spending }], { k: 'savings', label: 'Savings', color: METRIC.savings })}</div>
+      ${chart(sums, [{ k: 'income', label: 'Income', color: METRIC.income }, { k: 'spending', label: 'Spending', color: METRIC.spending }], { k: 'savings', label: 'Savings', color: METRIC.savings }, true)}</div>
     <div class="card mt"><h2>Compare categories</h2><div class="chips">${used.map((s) => `<button data-act="tspec" data-s="${s.id}" class="${ui.trendSpecs.has(s.id) ? 'on' : ''}" style="--c:${specColor(s)}"><span class="dot" style="background:${specColor(s)}"></span>${esc(s.name)}</button>`).join('')}
         ${ui.trendSpecs.size ? '<button class="link" data-act="tclear">Clear</button>' : ''}</div>
       ${series.length ? `<div class="legend mt">${totals.map((t) => `<span><span class="dot" style="background:${t.color}"></span>${esc(t.name)} <b class="num">${money(t.sum, true)}</b> <span class="muted">· ${money(t.sum / Math.max(1, ms.length), true)}/mo</span></span>`).join('')}
@@ -732,7 +732,7 @@ function networth() {
     used.one && !has((a) => a.id === 'onepay') && row('one', 'card', 'OnePay card', 'What you owe today, pending purchases included', typeBalance(['onepay', 'OnePay card', 'card'])),
   ].filter(Boolean);
   const old = known.map((a) => ({ a, d: C.valueAt(a.points, now).date })).sort((x, z) => x.d.localeCompare(z.d))[0];
-  const sum = `<div class="card nw-sum">${Object.entries(KINDS).map(([k, l], i) => { const v = C.worthAt(of(k), now); return `${i ? `<span class="op" aria-label="${k === 'card' ? 'minus' : 'plus'}">${k === 'card' ? '−' : '+'}</span>` : ''}<div><span class="muted small">${l}</span>${v === null ? '<b class="unset">Not added</b>' : `<b class="num">${money(Math.abs(v), true)}</b>`}</div>`; }).join('')}<span class="op" aria-label="equals">=</span><div><span class="muted small">Net worth</span><b class="num">${signed(total)}</b></div></div>`;
+  const sum = `<div class="card nw-sum hero">${Object.entries(KINDS).map(([k, l], i) => { const v = C.worthAt(of(k), now); return `${i ? `<span class="op" aria-label="${k === 'card' ? 'minus' : 'plus'}">${k === 'card' ? '−' : '+'}</span>` : ''}<div><span class="muted small">${l}</span>${v === null ? '<b class="unset">Not added</b>' : `<b class="num">${money(Math.abs(v), true)}</b>`}</div>`; }).join('')}<span class="op" aria-label="equals">=</span><div><span class="muted small">Net worth</span><b class="num">${signed(total)}</b></div></div>`;
   const score = `<div class="card"><h2>Credit score</h2>${scoreBody()}<div class="toolbar score-form"><input id="sc-v" inputmode="numeric" placeholder="300 to 850" aria-label="Credit score" style="width:112px"><input id="sc-d" type="date" value="${now}" max="${now}" aria-label="Date of the score"><button data-act="scoreadd">Save score</button></div><p class="muted small">Your bank or card app usually shows it for free. It is kept next to your net worth, never added to it.</p></div>`;
   const form = `<details class="card mt"><summary><h2>Add something else</h2></summary><p class="muted small">A savings account, a retirement plan at work, another card, a loan.</p>
     <div class="toolbar"><input id="na-name" placeholder="Name, e.g. Savings" aria-label="Account name"><select id="na-kind" aria-label="Kind">${Object.entries({ cash: 'Cash', invest: 'Investments', card: 'Card or money you owe' }).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><input id="na-v" inputmode="decimal" placeholder="Value today" aria-label="Value today" style="width:130px"><button class="primary" data-act="acctadd">Add</button></div></details>`;
@@ -872,9 +872,11 @@ const none = (t, link = '') => `<div class="w-none"><p class="muted">${t}</p>${l
 let draws = {};
 const draw = (label, fn) => { const k = 'd' + Object.keys(draws).length; draws[k] = fn; return `<div class="w-chart" data-draw="${k}" role="img" aria-label="${esc(label)}"></div>`; };
 // rows: {v, label, bub, color}
-const barsIn = (rows) => (w, h) => {
-  const top = Math.max(1, ...rows.map((x) => x.v)), low = Math.min(0, ...rows.map((x) => x.v)), H = h - 20, y = (v) => 2 + ((top - v) / (top - low)) * H, step = w / rows.length, bw = Math.min(72, Math.max(2, step - Math.min(8, step * 0.3)));
-  return rows.map((x, i) => { const a = y(Math.max(0, x.v)), t = Math.max(3, Math.abs(y(x.v) - y(0))); return `<g data-bub="${x.bub}"><rect x="${i * step}" width="${step}" height="${h}" fill="transparent"/><rect x="${i * step + (step - bw) / 2}" y="${x.v < 0 ? a : y(0) - t}" width="${bw}" height="${t}" rx="${Math.min(4, bw / 2)}" fill="${x.color || METRIC.spending}"/><text x="${(i + 0.5) * step}" y="${h - 3}" text-anchor="middle">${x.label}</text></g>`; }).join('');
+// The biggest bar stands out, or the last one when the bars lead up to now. Amounts sit on top where they fit.
+const barsIn = (rows, last) => (w, h) => {
+  const top = Math.max(1, ...rows.map((x) => x.v)), low = Math.min(0, ...rows.map((x) => x.v)), step = w / rows.length, says = step >= 44 && h >= 90, T = says ? 18 : 2, H = h - 18 - T, y = (v) => T + ((top - v) / (top - low)) * H, bw = Math.min(56, Math.max(2, step - Math.min(8, step * 0.3)));
+  const hot = last ? rows.length - 1 : rows.findIndex((x) => x.v === top);
+  return rows.map((x, i) => { const a = y(Math.max(0, x.v)), t = Math.max(3, Math.abs(y(x.v) - y(0))), at = x.v < 0 ? a : y(0) - t; return `<g class="${i === hot ? 'hot' : ''}" data-bub="${x.bub}"><rect x="${i * step}" width="${step}" height="${h}" fill="transparent"/><rect class="bar" x="${i * step + (step - bw) / 2}" y="${at}" width="${bw}" height="${t}" rx="${Math.min(6, bw / 2, t / 2)}" style="--c:${x.color || METRIC.spending}"/>${says && x.v > 0 ? `<text class="on-top" x="${(i + 0.5) * step}" y="${at - 5}" text-anchor="middle">${short(x.v)}</text>` : ''}<text x="${(i + 0.5) * step}" y="${h - 3}" text-anchor="middle">${x.label}</text></g>`; }).join('');
 };
 // lines: {pts: [value or null], color, dash, fill, dot}; n: how many steps wide
 const linesIn = (lines, n) => (w, h) => {
@@ -897,7 +899,7 @@ const WIDGETS = {
   bills: ['Coming up', 'bills', () => { const far = C.addDays(today(), 30), all = C.upcoming(repeats(), C.addDays(today(), 60)), l = all.filter((x) => x.date <= far); return all.length ? `<ul class="list-rank">${all.slice(0, 14).map(dueRow).join('')}</ul><p class="muted small w-foot">${money(l.reduce((a, x) => a + (x.r.as === 'pay' ? 0 : x.r.amt), 0), true)} of bills in the next 30 days</p>` : none('No regular bills are due in the next 60 days.'); }],
   limits: ['Limits', 'goals', () => { const l = targets().filter((t) => spec(t.spec) && !isIncome(t.spec)); return l.length ? l.map((t) => { const r = C.targetStatus(fl.list, t, today(), false); return `<div class="w-row"><div class="bub-row"><span>${esc(spec(t.spec).name)}</span><span class="num ${r.state === 'over' ? 'bad' : 'muted'}">${money(r.used, true)} of ${money(r.amt, true)}</span></div>${meter(r.used / Math.max(1, r.amt), r.state === 'over' ? 'var(--bad)' : colorOf(t.spec), r.frac)}<span class="muted small num">${r.used > r.amt ? `${money(r.used - r.amt, true)} over` : `${money(r.amt - r.used, true)} left`}${t.per === 'year' ? ' this year' : ''}</span></div>`; }).join('') : none('No limits set yet.', '<p><a href="#goals">Set one</a></p>'); }],
   savings: ['Savings', 'overview', () => { const m = today().slice(0, 7), a = C.summarize(st, fl.list.filter(C.inMonth(m))), b = C.summarize(st, fl.list.filter(C.inMonth(shiftMonth(m, -1)))), y = C.summarize(st, fl.list.filter(C.inYear(m.slice(0, 4)))), goal = (st.settings.goal || 0) * 100;
-    return `<div class="bigline num">${signed(a.savings)}</div><p class="muted small">${a.savings < 0 ? 'You spent more than came in this month.' : 'kept so far this month'}</p>${goal ? meter(a.savings / goal, METRIC.savings) + `<p class="muted small">of your ${money(goal, true)} goal</p>` : ''}${draw('What you kept each month', barsIn(C.months(st).filter((x) => x <= m).slice(-12).map((x) => { const v = C.summarize(st, fl.list.filter(C.inMonth(x))).savings; return { v, label: monthLabel(x, { month: 'short' })[0], color: v < 0 ? 'var(--bad)' : METRIC.savings, bub: bub(`<div class="bub-head">${monthLabel(x)}</div><div class="bub-big">${signed(v)}</div><p class="muted small">${v < 0 ? 'more went out than came in' : 'kept'}</p>`) }; })))}<ul class="list-rank">${pair('Last month', signed(b.savings))}${pair(`${m.slice(0, 4)} so far`, signed(y.savings))}</ul>`; }],
+    return `<div class="bigline num">${signed(a.savings)}</div><p class="muted small">${a.savings < 0 ? 'You spent more than came in this month.' : 'kept so far this month'}</p>${goal ? meter(a.savings / goal, METRIC.savings) + `<p class="muted small">of your ${money(goal, true)} goal</p>` : ''}${draw('What you kept each month', barsIn(C.months(st).filter((x) => x <= m).slice(-12).map((x) => { const v = C.summarize(st, fl.list.filter(C.inMonth(x))).savings; return { v, label: monthLabel(x, { month: 'short' })[0], color: v < 0 ? 'var(--bad)' : METRIC.savings, bub: bub(`<div class="bub-head">${monthLabel(x)}</div><div class="bub-big">${signed(v)}</div><p class="muted small">${v < 0 ? 'more went out than came in' : 'kept'}</p>`) }; }), true))}<ul class="list-rank">${pair('Last month', signed(b.savings))}${pair(`${m.slice(0, 4)} so far`, signed(y.savings))}</ul>`; }],
   networth: ['Net worth', 'networth', () => { const v = C.worthAt(st.accounts || [], today()), put = C.putIn(st, today()); if (v === null) return `<div class="bigline num">${money(put, true)}</div><p class="muted small">put into investments so far</p><p class="muted small w-foot">Add today’s balances to see your net worth.</p>`;
     const of = (k) => st.accounts.filter((a) => a.kind === k), days = Array.from({ length: 27 }, (_, i) => C.addDays(today(), (i - 26) * 7)), run = (l) => days.map((d) => (l.length ? C.worthAt(l, d) : null)), whole = run(st.accounts), color = { cash: METRIC.savings, invest: METRIC.invested, card: METRIC.spending };
     const lines = whole.filter((x) => x !== null).length > 7 ? [{ pts: whole, color: METRIC.savings, fill: true, dot: true, name: 'Net worth' }] : [{ pts: run(of('cash')), color: color.cash, fill: true, dot: true, name: 'Cash' }, { pts: run(of('card')), color: color.card, dot: true, name: 'Owed' }].filter((l) => l.pts.filter((x) => x !== null).length > 1); // too new for its own line: show what does have a history
@@ -912,7 +914,7 @@ const WIDGETS = {
       <ul class="list-rank">${due.map(dueRow).join('') || '<li class="muted">No bills due before then.</li>'}</ul><h3 class="w-sub">Your last paychecks</h3><ul class="list-rank">${past.map((t) => pair(`<span class="muted">${dayLabel(t.date)}</span>`, money(t.amt))).join('')}</ul>`; }],
   nospend: ['No-spend days', '', () => { const n = C.noSpend(st, fl.list, repeats(), today()), ym = today().slice(0, 7); return n.days.length ? `<div class="bigline num">${n.free} <span class="muted small">of ${n.days.length} days this month</span></div><div class="w-dots" role="img" aria-label="${n.free} of ${n.days.length} days this month without a purchase">${n.all.map((d) => `<i class="${d.free ? 'free' : ''}${d.date < ym ? ' old' : ''}" data-bub="${bub(`<div class="bub-head">${dayLabel(d.date)}</div><p class="muted small">${d.free ? 'Nothing bought' : 'Bought something'}</p>`)}"></i>`).join('')}</div><p class="muted small w-foot">The last <span data-days></span> days, this month brightest. Best run this month: ${n.best} day${n.best === 1 ? '' : 's'}. Bills don’t count.</p>` : none('No transactions this month yet.'); }],
   onthisday: ['On this day', '', () => { const l = C.onThisDay(st, fl.list, today()); return l.length ? l.map((x) => `<div class="w-row"><b>${dayLabel(x.date)}, ${x.date.slice(0, 4)}</b><ul class="list-rank">${x.items.map((t) => pair(esc(t.desc), money(t.amt))).join('')}${pair(`<span class="muted">All of ${monthLabel(x.date.slice(0, 7), { month: 'long' })} by then</span>`, money(C.summarize(st, fl.list.filter((t) => t.date.startsWith(x.date.slice(0, 7)) && t.date <= x.date)).spending, true))}</ul></div>`).join('') : none('Nothing around this date in earlier years.'); }],
-  small: ['Small stuff', '', () => { const bills = new Set(repeats().filter((r) => r.as !== 'ask').map((r) => r.desc)), all = fl.list.filter((t) => isBuy(t) && t.amt < 2000 && !bills.has(t.desc)), ym = today().slice(0, 7), l = all.filter((t) => t.date.startsWith(ym)), by = {}; for (const t of l) (by[t.desc] ||= []).push(t.amt); const sum = (a) => a.reduce((x, y) => x + y, 0); return l.length ? `<div class="bigline num">${money(sum(l.map((t) => t.amt)), true)}</div><p class="muted small">in ${l.length} purchase${l.length > 1 ? 's' : ''} under $20 this month</p>${draw('Small purchases each month', barsIn(C.months(st).filter((m) => m <= ym).slice(-8).map((m) => { const x = all.filter((t) => t.date.startsWith(m)), v = sum(x.map((t) => t.amt)); return { v, label: monthLabel(m, { month: 'short' }), bub: bub(`<div class="bub-head">${monthLabel(m)}</div><div class="bub-big">${money(v, true)}</div><p class="muted small">in ${x.length} small purchase${x.length === 1 ? '' : 's'}</p>`) }; })))}<ul class="list-rank">${Object.entries(by).sort((a, b) => sum(b[1]) - sum(a[1])).slice(0, 14).map(([d, a]) => `<li><span>${esc(d)}${a.length > 1 ? ` <span class="muted small">×${a.length}</span>` : ''}</span><span class="num">${money(sum(a))}</span></li>`).join('')}</ul>` : none('No purchases under $20 this month.'); }],
+  small: ['Small stuff', '', () => { const bills = new Set(repeats().filter((r) => r.as !== 'ask').map((r) => r.desc)), all = fl.list.filter((t) => isBuy(t) && t.amt < 2000 && !bills.has(t.desc)), ym = today().slice(0, 7), l = all.filter((t) => t.date.startsWith(ym)), by = {}; for (const t of l) (by[t.desc] ||= []).push(t.amt); const sum = (a) => a.reduce((x, y) => x + y, 0); return l.length ? `<div class="bigline num">${money(sum(l.map((t) => t.amt)), true)}</div><p class="muted small">in ${l.length} purchase${l.length > 1 ? 's' : ''} under $20 this month</p>${draw('Small purchases each month', barsIn(C.months(st).filter((m) => m <= ym).slice(-8).map((m) => { const x = all.filter((t) => t.date.startsWith(m)), v = sum(x.map((t) => t.amt)); return { v, label: monthLabel(m, { month: 'short' }), bub: bub(`<div class="bub-head">${monthLabel(m)}</div><div class="bub-big">${money(v, true)}</div><p class="muted small">in ${x.length} small purchase${x.length === 1 ? '' : 's'}</p>`) }; }), true))}<ul class="list-rank">${Object.entries(by).sort((a, b) => sum(b[1]) - sum(a[1])).slice(0, 14).map(([d, a]) => `<li><span>${esc(d)}${a.length > 1 ? ` <span class="muted small">×${a.length}</span>` : ''}</span><span class="num">${money(sum(a))}</span></li>`).join('')}</ul>` : none('No purchases under $20 this month.'); }],
   waiting: ['Waiting on', 'transactions', () => { const late = repeats().filter((r) => r.as !== 'ask' && !r.stopped && r.next < today()), cr = st.txns.filter((t) => fl.credit[t.id]), un = st.txns.filter((t) => t.type === 'back' && !t.spec && !t.credit && !t.links), back = st.txns.filter((t) => t.type === 'back' && t.date <= today()).slice(0, 10);
     const l = [...late.map((r) => `<li><span>${esc(r.desc)} <span class="muted small">expected ${dayLabel(r.next)}</span></span><span class="num">${money(r.amt)}</span></li>`), ...cr.map((t) => `<li><span>${esc(t.desc)} <span class="muted small">credit to use</span></span><span class="num">${money(fl.credit[t.id])}</span></li>`), ...un.map((t) => `<li><span>${esc(t.desc)} <span class="muted small">repayment to match, ${dayLabel(t.date)}</span></span><span class="num">${money(t.amt)}</span></li>`)]; return l.length || back.length ? `${l.length ? `<ul class="list-rank">${l.join('')}</ul>` : '<p class="muted">Nothing is late, and every repayment is matched.</p>'}${back.length ? `<h3 class="w-sub">Paid back lately</h3><ul class="list-rank">${back.map((t) => pair(`${esc(t.desc)} <span class="muted small">${dayLabel(t.date)}</span>`, money(t.amt))).join('')}</ul>` : ''}` : none('Nothing is late, and every repayment is matched.'); }],
   nights: ['What a night out costs', '', () => { const id = 's_going_out_drinks', by = {}; if (!spec(id)) return none('This follows the Going Out category, which you removed.'); for (const t of fl.list) if (t.spec === id && t.date >= C.addDays(today(), -90)) by[t.date] = (by[t.date] || 0) + (t.type === 'back' ? -t.amt : t.amt); const l = Object.entries(by).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]), m = l.filter(([d]) => d.startsWith(today().slice(0, 7))).length; return l.length ? `<div class="bigline num">${money(l.reduce((a, x) => a + x[1], 0) / l.length, true)}</div><p class="muted small">on average, over ${l.length} night${l.length > 1 ? 's' : ''} in 90 days</p>${draw('Each night out in the last 90 days', barsIn([...l].reverse().sort((a, b) => a[0].localeCompare(b[0])).map(([d, v], i, all) => ({ v, label: i && all[i - 1][0].slice(0, 7) === d.slice(0, 7) ? '' : monthLabel(d.slice(0, 7), { month: 'short' }), bub: bub(`<div class="bub-head">${dayLabel(d)}</div><div class="bub-big">${money(v, true)}</div>`) }))))}<ul class="list-rank">${pair(`Priciest <span class="muted small">${dayLabel(l[0][0])}</span>`, money(l[0][1], true))}${pair(`Cheapest <span class="muted small">${dayLabel(l[l.length - 1][0])}</span>`, money(l[l.length - 1][1], true))}${pair('Nights this month', m)}</ul>` : none('No nights out in the last 90 days.'); }],
@@ -936,7 +938,7 @@ function recapBody() {
   const r = C.recap(st, fl.list, repeats(), from), newest = st.txns[0]?.date || '', d = r.spent - r.usual, up = r.cats.find((c) => c.v - c.usual >= 1000), down = [...r.cats].reverse().find((c) => c.usual - c.v >= 1000), free = r.days.filter((x) => x.quiet).length;
   const next = C.upcoming(repeats(), C.addDays(r.to, 7)).filter((x) => x.r.as !== 'pay'), b = (v) => `<b class="num">${money(v, true)}</b>`, best = r.top[0], share = best && r.spent > 0 ? pct(best.amt, r.spent) : 0;
   const facts = [
-    best && `Biggest purchase: <b>${esc(best.desc)}</b>, ${b(best.amt)} on ${new Date(best.date + 'T12:00').toLocaleString('en-US', { weekday: 'long' })}${share >= 30 ? `. That one was ${share}% of the week` : ''}.`,
+    best && `Biggest purchase: <b>${esc(best.desc)}</b>, ${b(best.amt)} on ${new Date(best.date + 'T12:00').toLocaleString('en-US', { weekday: 'long' })}${share >= 30 && share <= 100 ? `. That one was ${share}% of the week` : ''}.`,
     r.top.length > 1 && `Then ${r.top.slice(1).map((t) => `<b>${esc(t.desc)}</b>, ${b(t.amt)}`).join(' and ')}.`,
     up && `<b>${esc(spec(up.id).name)}</b> was ${b(up.v - up.usual)} above a usual week${down ? `. <b>${esc(spec(down.id).name)}</b> was ${b(down.usual - down.v)} below` : ''}.`,
     r.bills.length && `Bills paid: ${r.bills.map((t) => `${esc(t.desc)} ${b(t.amt)}`).join(', ')}.`,
@@ -1019,6 +1021,22 @@ function fitHome() {
   });
 }
 function editHome(f) { const h = structuredClone(homeState()); f(h.saves[h.on].boxes, h.saves[h.on]); st.home = h; commit(); }
+// The next seven days, with what is expected on each.
+const weekAhead = () => C.upcoming(repeats(), C.addDays(today(), 6)).filter((x) => x.date >= today());
+const dueName = (x) => (spec(x.r.last?.spec)?.quiet ? 'A payment' : x.r.desc);
+const weekday = (d, w = 'long') => new Date(d + 'T12:00').toLocaleString('en-US', { weekday: w });
+function headline() {
+  if (!st.txns.length) return '';
+  const due = weekAhead(), out = due.filter((x) => x.r.as !== 'pay'), pay = due.find((x) => x.r.as === 'pay'), need = C.attention(st).length, when = (d) => (d === today() ? 'today' : d === C.addDays(today(), 1) ? 'tomorrow' : weekday(d));
+  return out.length > 1 ? `${out.length} payments are due in the next 7 days.` : out.length ? `${dueName(out[0])} is due ${when(out[0].date)}.` : pay ? `Payday is ${when(pay.date)}.` : need ? `${need} ${need > 1 ? 'things need' : 'thing needs'} a look.` : 'Nothing is due this week.';
+}
+function weekStrip() {
+  if (homeState().week === false || !st.txns.length) return '';
+  const due = weekAhead();
+  return `<div class="week" role="list" aria-label="The next seven days">${Array.from({ length: 7 }, (_, i) => {
+    const d = C.addDays(today(), i), l = due.filter((x) => x.date === d);
+    return `<div class="wk ${i ? '' : 'hero'}" role="listitem"><div class="wk-d"><b>${i ? weekday(d, 'short') : 'Today'}</b> ${+d.slice(8)}</div>${l.slice(0, 1).map((x) => `<div class="wk-i ${x.r.as === 'pay' ? 'pay' : ''}"><span>${esc(dueName(x))}</span><b class="num">${x.r.as === 'pay' ? '+' : ''}${money(x.r.amt, true)}</b></div>`).join('') || '<div class="wk-0">Nothing due</div>'}${l.length > 1 ? `<div class="wk-more" data-bub="${bub(l.map((x) => `<div class="bub-row"><span>${esc(dueName(x))}</span><b class="num">${money(x.r.amt)}</b></div>`).join(''))}">+${l.length - 1} more</div>` : ''}</div>`; }).join('')}</div>`;
+}
 function home() {
   const h = homeState(), save = h.saves[h.on], edit = ui.homeEdit, hour = new Date().getHours(), newest = st.txns[0]?.date;
   const card = (id, at, half) => {
@@ -1026,9 +1044,9 @@ function home() {
     return `<div class="card w spot" data-flip="w-${id}" data-box="${at}">${edit ? `<div class="w-edit"><button class="grip" data-swap aria-label="Drag ${esc(w[0])} to swap it" title="Drag onto another box to swap">${GRIP}</button><select data-ch="hwidget" data-at="${at}" aria-label="What this box shows">${Object.entries(WIDGETS).map(([k, x]) => `<option value="${k}"${k === id ? ' selected' : ''}>${x[0]}</option>`).join('')}</select>${at.endsWith('.1') ? '' : `<button data-act="hsplit" data-i="${parseInt(at)}">${half ? 'Make one' : 'Split'}</button>`}</div>`
       : `<div class="card-head"><h2>${w[0]}</h2>${w[1] ? `<a href="#${w[1]}" aria-label="Open ${esc(w[0])}">Open</a>` : ''}</div>`}<div class="w-body" ${edit ? 'inert' : ''}>${w[2]()}</div></div>`;
   };
-  return `<div class="page-title">${edit ? `<h1>Make it yours</h1><p class="lede">Drag a box onto another to swap them, pick what each one shows, or split it in two. <label>Name <input data-ch="hname" value="${esc(save.name)}" maxlength="16" style="width:140px"></label></p>`
-    : `<h1>Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}${st.settings.name ? `, ${esc(st.settings.name)}` : ''}</h1><p class="lede">${new Date().toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}${newest ? `. Up to date through ${dayLabel(newest)}` : ''}.</p>`}</div>
-    <div class="home ${edit ? 'editing' : ''}">${save.boxes.map((b, i) => (Array.isArray(b) ? `<div class="slot two">${b.map((id, j) => card(id, `${i}.${j}`, true)).join('')}</div>` : `<div class="slot">${card(b, String(i), false)}</div>`)).join('')}</div>`;
+  return `<div class="page-title">${edit ? `<h1>Make it yours</h1><p class="lede">Drag a box onto another to swap them, pick what each one shows, or split it in two. <label>Name <input data-ch="hname" value="${esc(save.name)}" maxlength="16" style="width:140px"></label> <label class="cmpbox"><input type="checkbox" data-ch="hweek" ${h.week === false ? '' : 'checked'}> Show the week ahead</label></p>`
+    : `<h1>Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}${st.settings.name ? `, ${esc(st.settings.name)}` : ''}${headline() ? `. <span class="say">${esc(headline())}</span>` : ''}</h1><p class="lede">${new Date().toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}${newest ? `. Up to date through ${dayLabel(newest)}` : ''}.</p>`}</div>
+    ${edit ? '' : weekStrip()}<div class="home ${edit ? 'editing' : ''}">${save.boxes.map((b, i) => (Array.isArray(b) ? `<div class="slot two">${b.map((id, j) => card(id, `${i}.${j}`, true)).join('')}</div>` : `<div class="slot">${card(b, String(i), false)}</div>`)).join('')}</div>`;
 }
 
 // ---------- transactions ----------
@@ -1119,6 +1137,7 @@ function attentionCard() {
   const all = attItems(); if (!all.length) return '';
   const why = { back: () => 'Repayment with no purchase', vague: () => 'Only says where it was paid', dup: (x) => `Same as one on ${dayLabel(x.other.date)}. Charged twice?` };
   Object.assign(why, {
+    way: () => 'Saved as a repayment, but your bank says this money went out',
     stopped: (x) => `Usually every ${x.bill.every}. Expected ${dayLabel(x.bill.next)}, nothing since. Stopped?`,
     price: (x) => `Went up from ${money(x.bill.was)} to ${money(x.bill.last.amt)}`,
     returned: () => 'Charged again after a long pause. Did you mean to restart it?',
@@ -1128,6 +1147,7 @@ function attentionCard() {
     stopped: bill, price: bill, returned: bill,
     back: (t) => `<button data-act="match" data-id="${t.id}">${ui.match?.id === t.id ? 'Close' : 'Match it'}</button>`,
     vague: (t) => `<button data-act="attedit" data-id="${t.id}">${ui.attEdit === t.id ? 'Close' : 'Name it'}</button><button class="link" data-act="attok" data-id="${t.id}" data-w="vague">This is fine</button>`,
+    way: (t) => `<button data-act="wayfix" data-id="${t.id}">Make it a purchase</button><button class="link" data-act="attok" data-id="${t.id}" data-w="way">This is fine</button>`,
     dup: (t) => `<button data-act="attdel" data-id="${t.id}">Delete this one</button><button class="link" data-act="attok" data-id="${t.id}" data-w="dup">Both are real</button>`,
   };
   const left = all.length - ui.attLimit;
@@ -1138,14 +1158,18 @@ function attentionCard() {
       ${left > 0 ? `<button class="link att-more" data-act="attmore">Show older (${left}) <span class="chev" aria-hidden="true"></span></button>` : ''}` : ''}</section>`;
 }
 // Matching: pick the purchase(s) a repayment was for, or a category and month, or keep it as credit.
-const matchPaid = () => C.flow({ ...st, txns: st.txns.map((t) => (t.id === ui.match.id ? { ...t, links: undefined } : t)) }).paid;
+// Rows still in review count too, so a repayment can be matched to a purchase from the same import.
+const asTxn = (d) => ({ id: d.id, date: d.date, desc: d.desc.trim(), type: d.type, spec: d.type === 'inv' || d.spec === 'none' ? null : d.spec, amt: d.amt, raw: d.row.raw, acct: d.row.acct, ...(d.type === 'back' && Object.fromEntries(['links', 'credit', 'on'].filter((k) => d[k]).map((k) => [k, d[k]]))) });
+const pool = () => (ui.drafts ? [...st.txns, ...ui.drafts.filter((d) => d.include).map(asTxn)] : st.txns);
+const one = (id) => pool().find((t) => t.id === id);
+const matchPaid = () => C.flow({ ...st, txns: pool().map((t) => (t.id === ui.match.id ? { ...t, links: undefined } : t)) }).paid;
 const placed = () => [...ui.match.picks.values()].reduce((a, b) => a + b, 0);
 function matchList() {
-  const b = st.txns.find((t) => t.id === ui.match.id), paid = matchPaid(), q = ui.match.q.trim().toLowerCase(), full = placed() >= b.amt;
+  const all = pool(), b = one(ui.match.id), paid = matchPaid(), q = ui.match.q.trim().toLowerCase(), full = placed() >= b.amt;
   const shares = ['', 'the full amount', 'half', 'a third', 'a quarter', 'a fifth'], near = (p) => Math.abs(Date.parse(b.date) - Date.parse(p.date));
-  const found = q ? st.txns.filter((p) => p.type === 'n' && p.spec && C.groupOf(st, p.spec)?.kind !== 'income' && (`${p.desc} ${spec(p.spec)?.name} ${(p.amt / 100).toFixed(2)}`).toLowerCase().includes(q))
-    .sort((x, y) => near(x) - near(y)).slice(0, 12).map((p) => ({ p, share: 0 })) : C.suggest(st, b, paid);
-  const picked = [...ui.match.picks.keys()].map((id) => st.txns.find((t) => t.id === id)).filter((p) => p && !found.some((x) => x.p.id === p.id)).map((p) => ({ p, share: 0 }));
+  const found = q ? all.filter((p) => p.type === 'n' && p.spec && C.groupOf(st, p.spec)?.kind !== 'income' && (`${p.desc} ${spec(p.spec)?.name} ${(p.amt / 100).toFixed(2)}`).toLowerCase().includes(q))
+    .sort((x, y) => near(x) - near(y)).slice(0, 12).map((p) => ({ p, share: 0 })) : C.suggest({ ...st, txns: all }, b, paid);
+  const picked = [...ui.match.picks.keys()].map(one).filter((p) => p && !found.some((x) => x.p.id === p.id)).map((p) => ({ p, share: 0 }));
   return [...picked, ...found].map(({ p, share }) => {
     const on = ui.match.picks.has(p.id), open = p.amt - (paid[p.id] || 0);
     return `<label class="m-row ${on ? 'on' : ''}"><input type="checkbox" data-ch="mpick" data-p="${p.id}" ${on ? 'checked' : ''} ${!on && (full || open <= 0) ? 'disabled' : ''}>
@@ -1154,10 +1178,10 @@ function matchList() {
   }).join('') || `<p class="muted small">${q ? 'No purchases match that.' : 'No likely purchases near that date. Try the search above.'}</p>`;
 }
 function matchPanel() {
-  const b = st.txns.find((t) => t.id === ui.match.id), used = placed(), left = b.amt - used, settled = b.links || b.credit || b.spec;
-  return `<div class="match" id="match"><p><b>${money(b.amt)} came in on ${dayLabel(b.date)}, ${b.date.slice(0, 4)}.</b> What was it for? <span class="muted">Tick one or more purchases.</span></p>
+  const b = one(ui.match.id), used = placed(), left = b.amt - used, settled = b.links || b.credit || b.spec;
+  return `<div class="match" id="match"><p><b>${money(b.amt)} came in on ${dayLabel(b.date)}, ${b.date.slice(0, 4)}.</b> What was it for? <span class="muted">Tick one or more purchases.</span></p>${venmoNote(b)}
     <div class="m-grid"><div><input type="search" data-in="mq" value="${esc(ui.match.q)}" placeholder="Search every purchase by name, category or amount" aria-label="Search purchases"><div id="mlist">${matchList()}</div></div>
-    <div class="m-side">${ui.match.picks.size ? `${[...ui.match.picks].map(([id, amt]) => `<label class="m-amt"><span>${esc(st.txns.find((t) => t.id === id)?.desc)}</span><input data-ch="mamt" data-p="${id}" inputmode="decimal" value="${(amt / 100).toFixed(2)}"></label>`).join('')}
+    <div class="m-side">${ui.match.picks.size ? `${[...ui.match.picks].map(([id, amt]) => `<label class="m-amt"><span>${esc(one(id)?.desc)}</span><input data-ch="mamt" data-p="${id}" inputmode="decimal" value="${(amt / 100).toFixed(2)}"></label>`).join('')}
         <p class="small ${left ? '' : 'muted'}">${left ? `The other ${money(left)} will wait as a credit for later.` : 'All of it is placed. Lower an amount to add another purchase.'}</p>
         <button class="primary" data-act="msave">Save match</button>` : `<h3>Can’t find it?</h3><p class="muted small">Choose what it was for and the month it belongs to.</p>
         <select id="mspec" aria-label="Category">${specOptions('n', b.spec || '')}</select>
@@ -1166,13 +1190,25 @@ function matchPanel() {
         <button class="link" data-act="mcredit">Save it as a credit for a later purchase</button>`}
       ${settled ? '<button class="link danger" data-act="mclear">Make it unmatched again</button>' : ''}<button class="link" data-act="mclose">Cancel</button></div></div></div>`;
 }
+// What the Venmo statement says about a saved cashout.
+function venmoNote(b) {
+  const v = !ui.drafts && C.venmoFor(st.venmo || [], { ...b, dir: 'in' }); if (!v) return '';
+  return `<p class="small">Venmo says this was ${v.parts.map((l) => `${esc(l.who)}, “${esc(l.note)}” (${money(l.amt)})`).join('; ')}.${v.parts.length > 1 && v.rest >= 0 ? ` <button class="link" data-act="msplit" data-id="${b.id}">Split it into ${v.parts.length + (v.rest ? 1 : 0)} payments</button>` : ''}</p>`;
+}
 function settle(fields, label) {
+  const d = ui.drafts?.find((x) => x.id === ui.match.id);
+  if (d) { setMatch(d, fields); ui.match = null; return render(); }
   const b = st.txns.find((t) => t.id === ui.match.id); if (!b) return;
   delete b.links; delete b.credit; delete b.on; b.spec = null; Object.assign(b, fields);
   ui.match = null; ui.editing = null; commit(label);
 }
 
 // ---------- import ----------
+function setMatch(d, fields) {
+  delete d.links; delete d.credit; delete d.on; Object.assign(d, { type: 'back', spec: 'none' }, fields);
+  if (!d.desc.trim() && d.links) d.desc = one(d.links[0].id)?.desc || '';
+}
+const FILL = 'Add what this was for';
 const needs = (d) => d.include && (!d.desc.trim() || (d.shot && !(d.amt > 0 && d.date)) || (d.type !== 'inv' && !d.spec));
 function importPage() {
   if (ui.update) return updateReview();
@@ -1181,19 +1217,26 @@ function importPage() {
     <label class="drop" style="display:block">Drop files or screenshots here, or <span class="aslink">choose files</span>. You can also paste a screenshot with ⌘V.
       <input type="file" accept=".csv,.json,image/*" multiple hidden data-ch="files"></label>
     ${shotCards()}${ui.guide ? guideCard(ui.guide) : ''}${placesRow()}${helpCard()}`;
-  const left = ui.drafts.filter(needs).length, inc = ui.drafts.filter((d) => d.include).length;
-  return `${descList()}<div class="head"><h1 class="h-mid">Review ${ui.drafts.length} new transactions</h1><span class="grow"></span>
-      <span class="muted small" id="leftcount">${left ? `${left} need your input` : 'All set'}</span>
-      <button data-act="impcancel">Cancel</button><button class="primary" data-act="impsave" id="impsave" ${left ? 'disabled' : ''}>Save ${inc}</button></div>
-    <p class="muted small">${ui.skipped} rows skipped (already imported, or card payments between your own accounts). Unchecked rows are ignored now and in future imports.</p>${shotCards()}
+  const [left, inc, say, btn] = importHead(); ui.paid = C.flow({ ...st, txns: pool() }).paid;
+  return `${descList()}<div class="head"><h1 class="h-mid">${inc ? `Review ${inc} new transaction${inc > 1 ? 's' : ''}` : 'Nothing new here'}</h1><span class="grow"></span>
+      <span class="muted small" id="leftcount">${say}</span>
+      <button data-act="impcancel">Cancel</button><button class="primary" data-act="impsave" id="impsave" ${left ? 'disabled' : ''}>${btn}</button></div>
+    ${ui.flash ? `<p class="good hint">${esc(ui.flash)}</p>` : ''}<label class="drop more">Add more files or screenshots, or <span class="aslink">choose files</span>. They join the list below, and nothing is saved until you press Save.
+      <input type="file" accept=".csv,.json,image/*" multiple hidden data-ch="files"></label>
+    <p class="muted small">${ui.skipped ? `${ui.skipped} ${ui.skipped > 1 ? 'rows' : 'row'} skipped: already imported, or card payments between your own accounts. ` : ''}Rows you untick are left out now and in future imports.</p>${shotCards()}
     <div class="card" style="padding:8px 16px"><table class="review"><thead><tr><th></th><th>Date</th><th>Bank says</th><th style="width:28%">Description</th><th>Type</th><th>Category</th><th class="amt">Amount</th></tr></thead>
     <tbody>${ui.drafts.map((d, i) => draftRow(d, i)).join('')}</tbody></table></div>`;
+}
+function importHead() {
+  const left = ui.drafts.filter(needs).length, inc = ui.drafts.filter((d) => d.include).length;
+  return [left, inc, left ? `${left} ${left > 1 ? 'need' : 'needs'} your input` : inc ? 'All set' : 'You already have everything in the list', inc ? `Save ${inc}` : 'Done'];
 }
 // Places files come from. Steps use [Button] for a drawn button.
 const PLACES = {
   cap: { name: 'Capital One', logo: 'cap', steps: ['Sign in at capitalone.com and open one account: checking or a credit card.', 'Above the list of transactions, choose [View More] and then [Download Transactions].', 'Pick [CSV] and a date range that starts before your last import. Overlap is fine, repeats are skipped.', 'Choose [Export], then drop the file here. Do this once for each account.'], gives: 'New transactions, and your real balance on every day in the file. For a card, type what you owe once on Net worth and the files keep it current.' },
   sch: { name: 'Charles Schwab', logo: 'sch', steps: ['Sign in at schwab.com and open [Accounts], then [Positions]. Pick one account.', 'Choose [Export] near the top right and save the CSV. This is what the account is worth today.', 'Now and then, also open [History], pick the longest date range, and choose [Export]. This is the money you moved in.', 'Drop the files here without renaming them. Do this once for each account.'], gives: 'What your investments are worth, and how much you have put in.' },
   one: { name: 'OnePay', logo: 'one', steps: ['OnePay has no download I know of. Open your card at web.onepay.com and take a screenshot that shows the balance and the purchases.', 'Drop the screenshot here and check what Ledger read. Or type the balance below, with anything still pending added.'], gives: 'What you owe on the OnePay card, and its purchases.', type: ['onepay', 'OnePay card', 'card'] },
+  venmo: { name: 'Venmo', mark: '⇄', steps: ['Sign in at venmo.com on a computer and open [Statements].', 'Pick a month and choose [Download CSV]. Venmo gives you one month at a time.', 'Drop it here together with your checking file, in any order.'], gives: 'Who paid you and their note, filled in on the matching bank rows. A cashout of several payments is split into one row for each.' },
   other: { name: 'Another place', mark: '+', steps: ['Find the page that lists your transactions and look for [Download] or [Export].', 'Choose [CSV]. Not PDF, Excel or QuickBooks.', 'Drop it here. The first time, you will be asked which column is which. After that Ledger remembers.'], gives: 'Transactions from any bank or card.' },
 };
 const place = (k) => PLACES[k] || { ...PLACES.other, name: k, mark: k.slice(0, 1).toUpperCase() };
@@ -1243,14 +1286,16 @@ function updateReview() {
     ${u.accounts ? `<div class="card"><h2>Account values</h2><ul class="list-rank">${u.accounts.map((a) => { const p = C.valueAt(a.points || {}, '9'); return `<li><span>${esc(a.name)} <span class="muted small">${p ? `as of ${dayLabel(p.date)}, ${Object.keys(a.points).length} real balance${Object.keys(a.points).length > 1 ? 's' : ''}` : ''}</span></span><span class="num">${p ? money(p.v) : ''}</span></li>`; }).join('')}</ul></div>` : ''}</div>`;
 }
 function draftRow(d, i) {
-  const mean = d.desc && C.didYouMean(d.desc, C.knownDescs(st));
+  const mean = d.desc && C.didYouMean(d.desc, C.knownDescs(st)), note = d.note === FILL && d.desc.trim() ? '' : d.note, to = d.links && one(d.links[0].id);
+  const hit = d.include && d.row.dir === 'in' && d.type !== 'inv' && !d.links && !d.credit && (d.type === 'n' || !d.spec || d.spec === 'none') && !/PAYROLL|INTEREST/i.test(d.row.raw) && C.likely({ ...st, txns: pool() }, asTxn(d), ui.paid);
+  const why = hit && (hit.rank === 0 ? 'Same amount as' : hit.rank === 1 ? 'Could be for' : `${['', '', 'Half', 'A third', 'A quarter', 'A fifth'][hit.share]} of`);
   return `<tr class="${d.include ? '' : 'off'}" data-i="${i}"><td><input type="checkbox" data-ch="dinc" ${d.include ? 'checked' : ''} aria-label="Include"></td>
-    <td class="muted" style="white-space:nowrap">${d.shot ? `<input type="date" data-ch="ddate" value="${d.date}" max="${today()}" aria-label="Date">` : dayLabel(d.date)}</td><td><div class="raw" title="${esc(d.row.raw)}">${esc(d.row.raw)}</div></td>
+    <td class="muted" style="white-space:nowrap">${d.shot ? `<input type="date" data-ch="ddate" value="${d.date}" max="${today()}" aria-label="Date">` : dayLabel(d.date)}</td><td><div class="raw" title="${esc(d.row.raw)}">${esc(d.row.raw)}</div>${d.from ? `<div class="from small">${esc(d.from)}</div>` : ''}</td>
     <td><input class="desc ${d.include && !d.desc.trim() ? 'invalid' : ''}" list="descs" value="${esc(d.desc)}" data-in="ddesc" data-ch="ddesc" aria-label="Description" placeholder="${esc(d.note || 'Description')}" autocomplete="off">
-      ${d.note ? `<span class="badge">${esc(d.note)}</span>` : ''}${mean ? ` <span class="small">Did you mean <button class="link" data-act="dmean" data-v="${esc(mean)}">${esc(mean)}</button>?</span>` : ''}</td>
+      ${note ? `<span class="badge">${esc(note)}</span>` : ''}${hit ? `<div class="hit-row small">${why} <b>${esc(hit.p.desc)}</b>, ${dayLabel(hit.p.date)} (${money(hit.p.amt)}). <button class="link" data-act="dmatch" data-p="${hit.p.id}" data-v="${Math.min(d.amt, hit.open)}">Match them</button></div>` : ''}${mean ? ` <span class="small">Did you mean <button class="link" data-act="dmean" data-v="${esc(mean)}">${esc(mean)}</button>?</span>` : ''}</td>
     <td><select data-ch="dtype" aria-label="Type">${typeOptions(d.type)}</select></td>
-    <td><select data-ch="dspec" aria-label="Category" class="${d.include && d.type !== 'inv' && !d.spec ? 'invalid' : ''}">${specOptions(d.type, d.spec, st.ask[d.desc] || [])}</select></td>
-    <td class="amt">${d.shot ? `<input class="num" inputmode="decimal" data-ch="damt" value="${(d.amt / 100).toFixed(2)}" aria-label="Amount" style="width:88px;text-align:right">` : d.type === 'inv' ? (d.amt < 0 ? '← ' : '→ ') + money(Math.abs(d.amt)) : money(d.amt)}</td></tr>`;
+    <td>${to ? `<button class="chip matched" data-act="dfind" title="Change the match"><span class="dot" style="background:${colorOf(to.spec)}"></span>for ${esc(to.desc)}${d.links.length > 1 ? ` +${d.links.length - 1}` : ''}</button>` : `<select data-ch="dspec" aria-label="Category" class="${d.include && d.type !== 'inv' && !d.spec ? 'invalid' : ''}">${specOptions(d.type, d.spec, st.ask[d.desc] || [], d.credit ? 'Credit for later' : 'Unmatched')}</select>${d.type === 'back' && d.include ? `<div class="small"><button class="link" data-act="dfind">${ui.match?.id === d.id ? 'Close' : 'Match to a purchase'}</button></div>` : ''}`}</td>
+    <td class="amt">${d.shot ? `<input class="num" inputmode="decimal" data-ch="damt" value="${(d.amt / 100).toFixed(2)}" aria-label="Amount" style="width:88px;text-align:right">` : d.type === 'inv' ? (d.amt < 0 ? '← ' : '→ ') + money(Math.abs(d.amt)) : money(d.amt)}</td></tr>${ui.match?.id === d.id ? `<tr class="match-row"><td colspan="7">${matchPanel()}</td></tr>` : ''}`;
 }
 // A balance read from a screenshot, to check before it is saved, and the picture itself.
 function shotCards() {
@@ -1262,14 +1307,14 @@ function shotCards() {
 async function readFiles(files) {
   files = [...files]; // a render while a picture is being read would empty the file input
   const seen = new Set([...st.seen, ...(ui.drafts || []).map((d) => d.key), ...ui.skipKeys]);
-  const drafts = ui.drafts || [], errors = [], news = []; let skipped = 0, bank = false, shot = false;
+  const drafts = ui.drafts || [], errors = [], news = []; let skipped = 0, bank = false, shot = false, venmo = false;
   const used = new Set(), take = (rows) => C.importKeys(rows).forEach((key, i) => {
     if (seen.has(key)) { skipped++; return; }
     seen.add(key);
     const row = rows[i], c = C.classify(row, st), pic = row.acct === 'shot';
     if (c.skip) { skipped++; ui.skipKeys.push(key); return; }
-    const has = C.twin(st, { ...c, dir: row.dir }, pic, used); if (has) used.add(has.id);
-    drafts.push({ ...c, desc: c.desc || (pic ? row.raw : ''), spec: c.type === 'back' && !c.spec && !st.ask[c.desc] ? 'none' : c.spec ?? '', key, row, shot: pic, include: !has, note: has ? `You have this one: ${has.desc}, ${dayLabel(has.date)}` : c.note || (pic && !row.dated ? 'Check the date' : '') });
+    const has = C.twin({ ...st, txns: [...st.txns, ...drafts.filter((d) => d.include && d.row.acct !== row.acct).map(asTxn)] }, { ...c, dir: row.dir }, pic, used); if (has) used.add(has.id);
+    drafts.push({ ...c, id: C.newId('t'), desc: c.desc || (pic ? row.raw : ''), spec: c.type === 'back' && !c.spec && !st.ask[c.desc] ? 'none' : c.spec ?? '', key, row, shot: pic, include: !has, note: has ? `You have this one: ${has.desc}, ${dayLabel(has.date)}` : c.note || (pic && !row.amt ? 'The amount was hard to read. Type it in' : pic && !row.dated ? 'Check the date' : '') });
   });
   for (const f of files) {
     if (/\.json$/i.test(f.name)) {
@@ -1287,6 +1332,7 @@ async function readFiles(files) {
       ui.shots.push({ name: f.name, url: URL.createObjectURL(f) }); shot = true; take(x.rows); continue;
     }
     let file; const text = await f.text(); try { file = C.readCsv(text, f.name, st.formats || {}); } catch (e) { errors.push(`${f.name}: ${e.message}`); continue; }
+    if (file.kind === 'venmo') { const n = C.mergeVenmo(st, file.lines); (st.places ||= {}).venmo = today(); venmo = true; news.push(n ? `Read ${n} lines from Venmo` : 'That Venmo statement was already read'); continue; }
     if (file.kind === 'unknown') { ui.maps.push({ ...file, text, fileName: f.name }); continue; }
     if (file.kind === 'positions') { const a = C.account(st, file.id, file.name, 'invest'); a.points[file.date] = file.v; a.basis[file.date] = file.basis; news.push(`${a.name} is worth ${money(file.v, true)}`); }
     if (file.kind === 'moves') { const a = C.account(st, file.id, file.name, 'invest'); Object.assign(a, { moves: { ...a.moves, ...file.moves }, until: file.until > (a.until || '') ? file.until : a.until }); news.push(`${a.name}: read ${Object.keys(file.moves).length} transfers`); }
@@ -1297,10 +1343,11 @@ async function readFiles(files) {
     const { rows } = file; bank = true; ui.used.add(file.place);
     take(rows);
   }
-  drafts.sort((a, b) => a.date.localeCompare(b.date));
+  drafts.splice(0, drafts.length, ...lineUp(drafts)); drafts.sort((a, b) => a.date.localeCompare(b.date));
+  if (venmo) { const n = drafts.filter((d) => d.venmo).length; news.push(n ? `${n} ${n > 1 ? 'rows' : 'row'} below filled in from Venmo` : bank ? 'None of the new rows needed it' : 'It will fill in your Venmo rows when you add your checking file'); }
   ui.skipped += skipped; ui.flash = '';
   if (errors.length) alert(errors.join('\n'));
-  if (news.length) { ui.flash = news.join('. ') + '.'; if (drafts.length) ui.drafts = drafts; commit(news.length > 1 ? `Updated ${news.length} accounts` : news[0]); }
+  if (news.length) { ui.flash = news.join('. ') + '.'; if (drafts.length) ui.drafts = drafts; commit(venmo ? 'Read your Venmo statement' : news.length > 1 ? `Updated ${news.length} accounts` : news[0]); }
   if (!drafts.length && !bank) { if (shot && skipped) ui.flash = 'Everything in that picture was already imported.'; return render(); }
   if (!drafts.length) { ui.drafts = null; ui.flash = `${news.length ? ui.flash + ' ' : ''}No new transactions: all ${skipped} were already imported or were card payments.`; stampPlaces(); st.seen.push(...ui.skipKeys); ui.skipKeys = []; return commit(); }
   ui.drafts = drafts; render();
@@ -1308,22 +1355,44 @@ async function readFiles(files) {
 function dropShots() { if (ui.bals.length) return; ui.shots.forEach((x) => URL.revokeObjectURL(x.url)); ui.shots = []; }
 function stampPlaces() { for (const k of ui.used) (st.places ||= {})[k] = today(); ui.used.clear(); }
 function refreshImportHead() {
-  const left = ui.drafts.filter(needs).length; const b = $('#impsave');
-  b.disabled = !!left; b.textContent = `Save ${ui.drafts.filter((d) => d.include).length}`;
-  $('#leftcount').textContent = left ? `${left} need your input` : 'All set';
+  const [left, , say, btn] = importHead(), b = $('#impsave'); b.disabled = !!left; b.textContent = btn; $('#leftcount').textContent = say;
+}
+// Fills Venmo bank rows from the statement; a cashout of several payments becomes one row for each.
+function lineUp(drafts) {
+  const used = new Set(drafts.flatMap((d) => d.venmo || []));
+  return drafts.flatMap((d) => {
+    const v = !d.venmo && !d.shot && C.venmoFor(st.venmo || [], d.row, used); if (!v) return d;
+    const ids = [...v.parts, ...(v.move ? [v.move] : [])].map((l) => l.id), said = (l) => `${l.who}${l.note ? `: “${l.note}”` : ''}`; ids.forEach((id) => used.add(id));
+    const fill = (x, l) => {
+      const word = /\p{L}{2}/u.test(l.note) && l.note.length <= 60 ? l.note : '', y = { ...x, venmo: ids, from: said(l) };
+      return y.desc.trim() || !word ? y : guess({ ...y, desc: word });
+    };
+    if (v.parts.length === 1 && !v.rest) return fill(d, v.parts[0]);
+    if (v.rest < 0 || d.desc.trim()) return { ...d, venmo: ids, from: v.parts.map(said).join('; ') };
+    const part = (amt, l) => ({ ...d, id: C.newId('t'), amt, ...(l.amt < 0 ? { type: 'n', spec: '' } : {}) });
+    return [...v.parts.map((l) => fill(part(Math.abs(l.amt), l), l)), ...(v.rest ? [{ ...part(v.rest, { amt: 1 }), venmo: ids, from: 'In Venmo from before this statement' }] : [])];
+  });
+}
+// The usual type and category for a description, if you have not picked one.
+function guess(d) {
+  const u = st.ask[d.desc] ? null : C.usualFor(st, d.desc);
+  if (st.ask[d.desc]) d.spec = '';
+  else if (u && !d.spec) { const f = C.fitDir(st, d.row.dir, u); d.type = f.type; d.spec = f.spec ?? (f.type === 'back' ? 'none' : ''); }
+  return d;
 }
 function saveImport() {
-  let n = 0; const seen = new Set(st.seen);
+  let n = 0; const seen = new Set(st.seen), added = [];
   for (const d of ui.drafts) {
     if (seen.has(d.key)) continue; // another tab imported it meanwhile
-    st.seen.push(d.key);
+    st.seen.push(d.key); // one Venmo cashout can be several rows with the same key
     if (!d.include) continue;
-    const t = { id: C.newId('t'), date: d.date, desc: d.desc.trim(), type: d.type, spec: d.type === 'inv' || d.spec === 'none' ? null : d.spec, amt: d.amt, raw: d.row.raw, acct: d.row.acct };
-    st.txns.push(t); C.learn(st, d.row, t); n++;
+    const t = asTxn(d); st.txns.push(t); added.push(t); C.learn(st, d.row, t); n++;
   }
+  st.seen = [...new Set(st.seen)];
+  const has = new Set(st.txns.map((t) => t.id)); for (const t of added) if (t.links && !(t.links = t.links.filter((l) => has.has(l.id))).length) delete t.links; // its purchase was unticked
   st.seen.push(...ui.skipKeys); ui.skipKeys = []; stampPlaces();
-  ui.drafts = null; dropShots(); ui.skipped = 0; ui.flash = `Saved ${n} transactions.`;
-  commit(`Imported ${n} transactions`);
+  ui.drafts = null; dropShots(); ui.skipped = 0; ui.match = null; ui.flash = n ? `Saved ${n} transaction${n > 1 ? 's' : ''}.` : 'All done. You already had everything in there.';
+  commit(n ? `Imported ${n} transaction${n > 1 ? 's' : ''}` : '');
 }
 
 const GRIP = `<svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><g fill="currentColor"><circle cx="2" cy="3" r="1.4"/><circle cx="8" cy="3" r="1.4"/><circle cx="2" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="2" cy="13" r="1.4"/><circle cx="8" cy="13" r="1.4"/></g></svg>`;
@@ -1518,11 +1587,19 @@ const acts = {
   shotbal: (el) => {
     const box = el.closest('.shot-bal'), i = +box.dataset.i, v = cents(box.querySelector('input').value), a = st.accounts.find((x) => x.id === box.querySelector('select').value);
     box.querySelector('input').classList.toggle('invalid', Number.isNaN(v)); box.querySelector('select').classList.toggle('invalid', !a); if (Number.isNaN(v) || !a) return;
-    C.setPoint(a, ui.bals[i].date, v); ui.bals.splice(i, 1); if (!ui.drafts) dropShots(); commit(`Saved ${money(v)} for ${a.name}`);
+    C.setPoint(a, ui.bals[i].date, v); ui.bals.splice(i, 1); if (!ui.drafts) dropShots(); commit(`Saved ${money(v)} for ${a.name}`); if (ui.drafts && !ui.bals.length && !ui.drafts.some((d) => d.include)) saveImport(); // nothing left to review
   },
   shotskip: (el) => { ui.bals.splice(+el.closest('.shot-bal').dataset.i, 1); if (!ui.drafts && !ui.bals.length) dropShots(); render(); },
-  impcancel: () => { dropShots(); ui.bals = []; ui.drafts = null; ui.skipped = 0; ui.skipKeys = []; ui.used.clear(); render(); },
+  impcancel: () => { ui.bals = []; ui.match = null; ui.flash = ''; dropShots(); ui.drafts = null; ui.skipped = 0; ui.skipKeys = []; ui.used.clear(); render(); },
   impsave: saveImport,
+  dmatch: (el) => { setMatch(ui.drafts[+el.closest('tr').dataset.i], { links: [{ id: el.dataset.p, amt: +el.dataset.v }] }); ui.match = null; render(); },
+  dfind: (el) => { const d = ui.drafts[+el.closest('tr').dataset.i]; ui.match = ui.match?.id === d.id ? null : { id: d.id, q: '', picks: new Map((d.links || []).map((l) => [l.id, l.amt])) }; render(); $('#match')?.scrollIntoView({ block: 'nearest' }); },
+  msplit: (el) => {
+    const i = st.txns.findIndex((t) => t.id === el.dataset.id), b = st.txns[i], v = C.venmoFor(st.venmo, { ...b, dir: 'in' });
+    const rows = [...v.parts, ...(v.rest ? [{ amt: v.rest, note: '' }] : [])].map((l, k) => ({ id: k ? C.newId('t') : b.id, date: b.date, raw: b.raw, acct: b.acct, desc: /\p{L}{2}/u.test(l.note) ? l.note : `Venmo${l.who ? `, ${l.who}` : ''}`, type: l.amt < 0 ? 'n' : 'back', spec: null, amt: Math.abs(l.amt) }));
+    st.txns.splice(i, 1, ...rows); ui.match = null; commit(`Split into ${rows.length} payments`);
+  },
+  wayfix: (el) => { const t = st.txns.find((x) => x.id === el.dataset.id); t.type = 'n'; delete t.credit; delete t.on; commit(`${t.desc} now counts as a purchase`); },
   dmean: (el) => { const i = +el.closest('tr').dataset.i; ui.drafts[i].desc = el.dataset.v; render(); },
   sadd: (el) => {
     const inp = $('#new-' + el.dataset.g); const name = inp.value.trim(); if (!name) return;
@@ -1591,6 +1668,7 @@ const acts = {
 const changes = {
   squiet: (el) => { spec(el.dataset.s).quiet = el.checked; commit(); },
   show: (el) => { st.settings.show = { ...st.settings.show, [el.dataset.k]: el.checked }; commit(); },
+  hweek: (el) => { st.home = { ...structuredClone(homeState()), week: el.checked }; commit(); },
   hname: (el) => { const v = el.value.trim(); if (v) editHome((b, save) => { save.name = v; }); else render(); },
   hwidget: (el) => editHome((b) => { const now = getBox(b, el.dataset.at), at = places(b).find((p) => getBox(b, p) === el.value); if (at) setBox(b, at, now); setBox(b, el.dataset.at, el.value); }),
   pickperiod: (el) => { const cur = ui.period === 'month' ? ui.ym : String(ui.y); ui.slide = Math.sign(el.value.localeCompare(cur)); if (ui.period === 'month') ui.ym = el.value; else ui.y = +el.value; render(); },
@@ -1607,11 +1685,11 @@ const changes = {
   mpick: (el) => {
     const id = el.dataset.p, picks = ui.match.picks;
     if (picks.has(id)) picks.delete(id);
-    else picks.set(id, Math.min(st.txns.find((t) => t.id === ui.match.id).amt - placed(), st.txns.find((t) => t.id === id).amt - (matchPaid()[id] || 0)));
+    else picks.set(id, Math.min(one(ui.match.id).amt - placed(), one(id).amt - (matchPaid()[id] || 0)));
     render();
   },
   mamt: (el) => {
-    const id = el.dataset.p, picks = ui.match.picks, b = st.txns.find((t) => t.id === ui.match.id), p = st.txns.find((t) => t.id === id);
+    const id = el.dataset.p, picks = ui.match.picks, b = one(ui.match.id), p = one(id);
     picks.set(id, Math.max(0, Math.min(cents(el.value) || 0, p.amt - (matchPaid()[id] || 0), b.amt - placed() + picks.get(id)))); render();
   },
   fGroup: (el) => { ui.fGroup = el.value; ui.limit = 250; render(); },
@@ -1626,17 +1704,17 @@ const changes = {
   },
   files: (el) => readFiles(el.files),
   ddate: (el) => { ui.drafts[+el.closest('tr').dataset.i].date = el.value; refreshImportHead(); },
-  damt: (el) => { const v = cents(el.value); ui.drafts[+el.closest('tr').dataset.i].amt = v; el.classList.toggle('invalid', !(v > 0)); refreshImportHead(); },
-  dinc: (el) => { const d = ui.drafts[+el.closest('tr').dataset.i]; d.include = el.checked; el.closest('tr').classList.toggle('off', !d.include); refreshImportHead(); },
+  damt: (el) => {
+    const d = ui.drafts[+el.closest('tr').dataset.i], v = cents(el.value); d.amt = v || 0; if (!(v > 0)) { el.classList.add('invalid'); return refreshImportHead(); }
+    const has = C.twin(st, { ...d, dir: d.row.dir }, true); d.note = has ? `You have this one: ${has.desc}, ${dayLabel(has.date)}` : ''; if (has) d.include = false; render();
+  },
+  dinc: (el) => { const d = ui.drafts[+el.closest('tr').dataset.i]; d.include = el.checked; render(); },
   ddesc: (el) => {
     const i = +el.closest('tr').dataset.i, d = ui.drafts[i]; d.desc = el.value.trim();
-    const u = st.ask[d.desc] ? null : C.usualFor(st, d.desc);
-    if (st.ask[d.desc]) d.spec = '';
-    else if (u && !d.spec) { d.type = u.type; d.spec = u.spec ?? (u.type === 'back' ? 'none' : ''); }
-    fillSimilar(d); render();
+    guess(d); fillSimilar(d); render();
   },
-  dtype: (el) => { const d = ui.drafts[+el.closest('tr').dataset.i]; d.type = el.value; d.spec = el.value === 'back' ? 'none' : ''; render(); },
-  dspec: (el) => { const d = ui.drafts[+el.closest('tr').dataset.i]; d.spec = el.value; fillSimilar(d); render(); },
+  dtype: (el) => { const d = ui.drafts[+el.closest('tr').dataset.i]; d.type = el.value; d.spec = el.value === 'back' ? 'none' : ''; delete d.links; delete d.credit; delete d.on; if (el.value === 'back') acts.dfind(el); else { if (ui.match?.id === d.id) ui.match = null; render(); } },
+  dspec: (el) => { const d = ui.drafts[+el.closest('tr').dataset.i]; d.spec = el.value; delete d.links; delete d.credit; delete d.on; fillSimilar(d); render(); },
   rfrom: (el) => { ui.rfrom = el.value; $('#retag').innerHTML = retagHtml(); },
   gcolor: (el) => { st.groups.find((g) => g.id === el.dataset.g).color = el.value; commit(); },
   gname: (el) => { const v = el.value.trim(); if (v) st.groups.find((g) => g.id === el.dataset.g).name = v; commit(); },
@@ -1655,7 +1733,7 @@ const changes = {
 };
 // A label typed on one row fills other blank rows from the same merchant.
 function fillSimilar(d) {
-  if (!d.desc || /VENMO|CASH APP|APPLE CASH|ZELLE/i.test(d.row.raw)) return;
+  if (!d.desc || C.varies(d.row.raw)) return;
   const k = C.merchantKey(d.row.raw);
   for (const o of ui.drafts) if (o !== d && !o.desc && C.merchantKey(o.row.raw) === k) Object.assign(o, { desc: d.desc, spec: o.type === d.type ? d.spec : o.spec, note: '' });
 }
